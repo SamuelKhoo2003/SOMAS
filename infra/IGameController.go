@@ -25,4 +25,16 @@ type IGameController interface {
 	GetEnergy() int
 
 	ResetEnergy()
+
+	// perform action
+	DoAction()
+
+	// check if hero has exited
+	HasExited() bool
+
+	// set exit status
+	SetExited(bool)
+
+	// add energy (for loot shop interactions)
+	AddEnergy(int)
 }

@@ -8,11 +8,12 @@ type BaseGameController struct {
 	// embed functionality of package
 	*agent.BaseAgent[IGameController]
 	// add additional fields for all agents in simulator
-	Pos    Position
-	Energy int
+	Pos           Position
+	Energy        int
+	HasExitedFlag bool
 }
 
-// base implementation of DoMessaging (just end straight away)
+// base implementation of DoMessaging
 func (bgc *BaseGameController) DoMessaging() {
 	bgc.SignalMessagingComplete()
 }
@@ -27,6 +28,21 @@ func (bgc *BaseGameController) GetEnergy() int {
 
 func (bgc *BaseGameController) ResetEnergy() {
 	bgc.Energy = StartingEnergy
+}
+
+func (bgc *BaseGameController) HasExited() bool {
+	return bgc.HasExitedFlag
+}
+
+func (bgc *BaseGameController) SetExited(exited bool) {
+	bgc.HasExitedFlag = exited
+}
+
+func (bgc *BaseGameController) AddEnergy(amount int) {
+	bgc.Energy += amount
+	if bgc.Energy > StartingEnergy {
+		bgc.Energy = StartingEnergy
+	}
 }
 
 // constructor for BaseGameController
