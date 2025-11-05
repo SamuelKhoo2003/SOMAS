@@ -3,6 +3,8 @@ package gameServer
 import (
 	"fmt"
 	"math/rand"
+	"net"
+	"os"
 	"time"
 	"unicode"
 
@@ -19,10 +21,12 @@ type GameServer struct {
 	gridWidth, gridHeight int
 	grid                  map[infra.Position]infra.IGameController
 	environment           *infra.Environment
+	conn                  net.Conn
 }
 
 // RunTurn implementation - Move, show grid, and then Message
 func (serv *GameServer) RunTurn(i, j int) {
+	StreamGameIteration(serv, i, j)
 	fmt.Printf("\n====================[ ITERATION %d, TURN %d ]====================\n", i, j)
 
 	// Check if any hero has run out of energy - skip iteration if so
@@ -64,17 +68,59 @@ func (serv *GameServer) RunStartOfIteration(int) {
 		gc.SetExited(false)
 		// Note: Don't reset memory (KnownExits, KnownShops) - agents remember across iterations
 	}
-	serv.PrintAgentStats()
 }
 
 // just implement GameRunner
 func (serv *GameServer) RunEndOfIteration(int) {
 	fmt.Print("\n====================[ ITERATION OVER ]====================\n")
-	serv.PrintAgentStats()
 	// MVP Requirement: No communication during iteration
 	// Communication happens between iterations
 	fmt.Println("===MESSAGING (Between Iterations)===:")
 	serv.RunMessagingTurn()
+}
+
+// output current grid of agents
+func (serv *GameServer) PrintGrid() {
+	fmt.Println("Legend: [d/e/t/o]ero, [X]xit, [S]hop (unlooted), [$]hop (looted), [.]Normal")
+	fmt.Println("Current Grid State:")
+
+	// Build a quick lookup from reported positions
+	gridLookup := make(map[infra.Position]infra.IGameController)
+	for _, gc := range serv.GetAgentMap() {
+		if !gc.HasExited() {
+			gridLookup[gc.GetPos()] = gc
+		}
+	}
+
+	for y := 0; y < serv.gridHeight; y++ {
+		for x := 0; x < serv.gridWidth; x++ {
+			pos := infra.Position{X: x, Y: y}
+			if gc, ok := gridLookup[pos]; ok {
+				// Hero is at this position - show hero name (lowercase to distinguish from Exit)
+				heroChar := []rune(gc.GetName())[0]
+				// Convert to lowercase for hero display
+				heroChar = unicode.ToLower(heroChar)
+				fmt.Printf("%c ", heroChar)
+			} else {
+				// No hero - show tile type
+				tile := serv.environment.GetTile(pos)
+				switch tile.Type {
+				case infra.ExitTile:
+					fmt.Print("X ") // Changed from "E" to "X" to avoid conflict
+				case infra.LootShopTile:
+					// Show 'S' for unlooted shop, '$' for looted shop
+					if serv.environment.IsShopLooted(pos) {
+						fmt.Print("$ ")
+					} else {
+						fmt.Print("S ")
+					}
+				default:
+					fmt.Print(". ")
+				}
+			}
+		}
+		fmt.Println()
+	}
 }
 
 // ========== RANDOM METHODS (Original Implementation) ==========
@@ -267,76 +313,21 @@ func (serv *GameServer) CheckWinCondition() bool {
 	return true
 }
 
-// output current grid of agents
-func (serv *GameServer) PrintGrid() {
-	fmt.Println("Current Grid State:")
-	fmt.Println("Legend: [d/e/t/o]ero, [X]xit, [S]hop (unlooted), [$]hop (looted), [.]Normal")
-
-	// Build a quick lookup from reported positions
-	gridLookup := make(map[infra.Position]infra.IGameController)
-	for _, gc := range serv.GetAgentMap() {
-		if !gc.HasExited() {
-			gridLookup[gc.GetPos()] = gc
-		}
+// Socket
+func (serv *GameServer) InitSocket(address string) error {
+	conn, err := net.Dial("tcp", address)
+	if err != nil {
+		return fmt.Errorf("failed to connect to Python: %w", err)
+	} else {
+		fmt.Printf("Socket successfully initialised at %s\n", address)
 	}
-
-	for y := 0; y < serv.gridHeight; y++ {
-		for x := 0; x < serv.gridWidth; x++ {
-			pos := infra.Position{X: x, Y: y}
-			if gc, ok := gridLookup[pos]; ok {
-				// Hero is at this position - show hero name (lowercase to distinguish from Exit)
-				heroChar := []rune(gc.GetName())[0]
-				// Convert to lowercase for hero display
-				heroChar = unicode.ToLower(heroChar)
-				fmt.Printf("%c ", heroChar)
-			} else {
-				// No hero - show tile type
-				tile := serv.environment.GetTile(pos)
-				switch tile.Type {
-				case infra.ExitTile:
-					fmt.Print("X ") // Changed from "E" to "X" to avoid conflict
-				case infra.LootShopTile:
-					// Show 'S' for unlooted shop, '$' for looted shop
-					if serv.environment.IsShopLooted(pos) {
-						fmt.Print("$ ")
-					} else {
-						fmt.Print("S ")
-					}
-				default:
-					fmt.Print(". ")
-				}
-			}
-		}
-		fmt.Println()
-	}
-	fmt.Println()
+	serv.conn = conn
+	return nil
 }
 
-func (serv *GameServer) PrintAgentStats() {
-	for _, gc := range serv.GetAgentMap() {
-		exitedStatus := "\t"
-		if gc.HasExited() {
-			exitedStatus = "[EXITED]"
-		}
-		lootStatus := "\t"
-		if ugc, ok := gc.(*agents.UserGameController); ok {
-			if ugc.HasLootedMyShop {
-				lootStatus = "[LOOTED]"
-			}
-		}
-		fmt.Printf("[%s]\t%s\t%s\tDirection: %s\tAction: %s\tEnergy=(%d/%d)\n",
-			gc.GetName(), exitedStatus, lootStatus, infra.MovementName[gc.GetMovementDir()], infra.ActionName[gc.GetAction()], gc.GetEnergy(), infra.StartingEnergy)
-	}
-	// Show shop loot status
-	fmt.Println("Shop Loot Status:")
-	for _, shopPos := range serv.environment.Shops {
-		owner := serv.environment.GetShopOwner(shopPos)
-		looted := serv.environment.IsShopLooted(shopPos)
-		status := "UNLOOTED"
-		if looted {
-			status = "LOOTED"
-		}
-		fmt.Printf("  Shop at (%d,%d) owned by [%s]: %s\n", shopPos.X, shopPos.Y, owner, status)
+func (serv *GameServer) CloseSocket() {
+	if serv.conn != nil {
+		serv.conn.Close()
 	}
 }
 
@@ -347,6 +338,7 @@ func (serv *GameServer) Start() {
 
 	// ...and add some more functionality for after the game
 	fmt.Println("Game Over!")
+	serv.CloseSocket()
 }
 
 // constructor for GameServer
@@ -366,6 +358,11 @@ func MakeGameServer(iterations, turns int) *GameServer {
 
 	// set GameRunner to bind RunTurn to BaseServer
 	serv.SetGameRunner(serv)
+
+	// Initialise socket
+	if err := serv.InitSocket("127.0.0.1:5000"); err != nil {
+		fmt.Fprintf(os.Stderr, "Socket init failed: %v\n", err)
+	}
 
 	names := [4]string{"Dwarf", "Elf", "Troll", "Orc"}
 	for i := 0; i < infra.NumControllers; i++ {
@@ -404,4 +401,18 @@ func MakeGameServer(iterations, turns int) *GameServer {
 	}
 
 	return serv
+}
+
+// API Exposure
+
+func (serv *GameServer) GridWidth() int {
+	return serv.gridWidth
+}
+
+func (serv *GameServer) GridHeight() int {
+	return serv.gridHeight
+}
+
+func (serv *GameServer) Environment() *infra.Environment {
+	return serv.environment
 }

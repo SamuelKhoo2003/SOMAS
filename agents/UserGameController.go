@@ -279,6 +279,11 @@ func (ugc *UserGameController) SetMyShop(pos infra.Position) {
 	ugc.AddKnownShop(pos)
 }
 
+// Return if hero has looted their shop
+func (ugc *UserGameController) HasLoot() bool {
+	return ugc.HasLootedMyShop
+}
+
 // ProcessDiscovery processes discoveries from exploration
 func (ugc *UserGameController) ProcessDiscovery(discoveries []string) {
 	for _, discovery := range discoveries {

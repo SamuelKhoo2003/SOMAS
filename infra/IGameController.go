@@ -32,6 +32,9 @@ type IGameController interface {
 	// check if hero has exited
 	HasExited() bool
 
+	// check if hero has loot
+	HasLoot() bool
+
 	// set exit status
 	SetExited(bool)
 

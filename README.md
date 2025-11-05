@@ -1,25 +1,29 @@
 # SOMAS-CW-2025
 
-### MVP Specification
+## Game Rules
 
-- 4 Controllers
-	- 2 Actions per Controller
-	- Energy management
-- 8 Actions
-	- move [north, south, east, west]
-	- explore mall
-	- ~~use escalator~~
-	- ~~warp~~
-	- ~~activate time~~
-- Environment
-	- Mall tiles
-	- ~~Escalators~~
-	- Exits
-	- Loot shop
-- Game server
-	- Iterations
-		- Skip if a hero runs out of energy
-	- Handling controller communication
-		- No communication during the iteration
-	- Win conditions
-		- All heroes exit
+_Up for debate_
+
+## MVP System
+
+_Still under development. Please refer to merged PR descriptions for information on implemented system_
+
+## PyGame Setup
+
+This is the GUI for viewing the game. Setup is minimal:
+
+#### Create a virtual environment
+1. `cd` to the project root
+2. Create the env: `python3 -m venv somas_env`
+3. Activate the env: `source somas_env/bin/activate`
+4. Install deps: `pip install pygame` 
+
+#### Load the game
+1. Compile the game binary: `go build .`
+2. Run the game: `python game.py`
+
+Running `game.py` will "play" the GoLang binary, allowing you to scroll iterations and get hero stats.
+
+### Gameplay
+
+![Gameplay Screenshot](pygame_assets/screenshot/screenshot1.png)
