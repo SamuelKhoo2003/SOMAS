@@ -8,83 +8,113 @@ import (
 const (
 	NumControllers     = 4
 	StartingEnergy     = 5
-	StartingGridWidth  = 8
-	StartingGridHeight = 8
+	GridSize           = 4                   // Each grid is 4x4 tiles
+	MallSize           = 3                   // Mall is 3x3 grids (12x12 tiles total)
+	StartingGridWidth  = GridSize * MallSize // 12
+	StartingGridHeight = GridSize * MallSize // 12
 )
 
-// CreateEnvironment initializes the game environment with mall tiles, exits, and loot shops
-// heroNames: list of hero names to assign shops to (each hero gets one shop)
-func CreateEnvironment(width, height int, heroNames []string) *Environment {
-	env := &Environment{
-		Grid:        make(map[Position]Tile),
+// CreateEnvironment initializes a 12x12 mall (3x3 of 4x4 grids), places exits
+// at the four corners, and places one owned loot shop per hero.
+// heroNames: list of hero names to assign shops to (each hero gets one shop).
+func CreateEnvironment(heroNames []string) *Environment {
+	env := newEnvironment()
+	initMallTiles(env)
+	placeExits(env)
+	placeLootShops(env, heroNames)
+	return env
+}
+
+// newEnvironment constructs an empty Environment with initialized collections.
+func newEnvironment() *Environment {
+	return &Environment{
+		Mall:        Mall{},
 		Exits:       []Position{},
 		Shops:       []Position{},
 		LootedShops: make(map[Position]bool),
 	}
+}
 
-	// Initialize all tiles as normal
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			pos := Position{X: x, Y: y}
-			env.Grid[pos] = Tile{Type: NormalTile}
+// initMallTiles sets every tile in the 3x3 mall of 4x4 grids to NormalTile.
+func initMallTiles(env *Environment) {
+	for gridY := 0; gridY < MallSize; gridY++ {
+		for gridX := 0; gridX < MallSize; gridX++ {
+			for tileY := 0; tileY < GridSize; tileY++ {
+				for tileX := 0; tileX < GridSize; tileX++ {
+					env.Mall.Grids[gridY][gridX].Tiles[tileY][tileX] = Tile{Type: NormalTile}
+				}
+			}
 		}
 	}
+}
 
-	// Place exits at corners (0,0), (width-1,0), (0,height-1), (width-1,height-1)
+// placeExits sets Exit tiles at the four corners of the world (0,0), (W-1,0), (0,H-1), (W-1,H-1)
+// and records their positions on the Environment.
+func placeExits(env *Environment) {
+	totalWidth := MallSize * GridSize
+	totalHeight := MallSize * GridSize
 	exits := []Position{
 		{X: 0, Y: 0},
-		{X: width - 1, Y: 0},
-		{X: 0, Y: height - 1},
-		{X: width - 1, Y: height - 1},
+		{X: totalWidth - 1, Y: 0},
+		{X: 0, Y: totalHeight - 1},
+		{X: totalWidth - 1, Y: totalHeight - 1},
 	}
 	for _, exit := range exits {
-		env.Grid[exit] = Tile{Type: ExitTile}
+		env.setTile(exit, Tile{Type: ExitTile})
 		env.Exits = append(env.Exits, exit)
 	}
+}
 
-	// Place loot shops - one for each hero, at random positions
-	// Shops cannot be placed on exits, and must be unique
+// placeLootShops randomly places one LootShopTile per hero, ensuring shops do not
+// overlap exits or each other. Ownership is recorded on the tile and in Environment.Shops.
+func placeLootShops(env *Environment, heroNames []string) {
+	totalWidth := MallSize * GridSize
+	totalHeight := MallSize * GridSize
+
 	usedPositions := make(map[Position]bool)
-	// Mark exit positions as used
-	for _, exit := range exits {
+	for _, exit := range env.Exits {
 		usedPositions[exit] = true
 	}
 
-	// Initialize random seed (use current time)
+	// Prevent shops from spawning on the four center tiles (e.g., 12x12 → (5,5), (5,6), (6,6), (6,5))
+	cx1, cx2 := totalWidth/2-1, totalWidth/2
+	cy1, cy2 := totalHeight/2-1, totalHeight/2
+	centerTiles := []Position{
+		{X: cx1, Y: cy1},
+		{X: cx1, Y: cy2},
+		{X: cx2, Y: cy2},
+		{X: cx2, Y: cy1},
+	}
+	for _, c := range centerTiles {
+		usedPositions[c] = true
+	}
+
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 
 	for _, heroName := range heroNames {
-		// Try to find a valid random position for this shop
 		var shop Position
 		attempts := 0
-		maxAttempts := width * height * 2 // Prevent infinite loop
+		maxAttempts := totalWidth * totalHeight * 2 // Prevent potential infinite loops
 
 		for attempts < maxAttempts {
-			shop = Position{
-				X: rng.Intn(width),
-				Y: rng.Intn(height),
-			}
-
-			// Check if position is valid (not an exit and not already used)
+			shop = Position{X: rng.Intn(totalWidth), Y: rng.Intn(totalHeight)}
 			if !usedPositions[shop] {
 				usedPositions[shop] = true
-				// Create shop with owner
-				env.Grid[shop] = Tile{Type: LootShopTile, Owner: heroName}
+				env.setTile(shop, Tile{Type: LootShopTile, Owner: heroName})
 				env.Shops = append(env.Shops, shop)
 				break
 			}
 			attempts++
 		}
 
-		// Fallback: if we couldn't find a random position, use a systematic approach
+		// Fallback: if randomness failed to find a spot, scan deterministically
 		if attempts >= maxAttempts {
-			// Find first available non-exit position
-			for y := 0; y < height; y++ {
-				for x := 0; x < width; x++ {
+			for y := 0; y < totalHeight; y++ {
+				for x := 0; x < totalWidth; x++ {
 					shop = Position{X: x, Y: y}
 					if !usedPositions[shop] {
 						usedPositions[shop] = true
-						env.Grid[shop] = Tile{Type: LootShopTile, Owner: heroName}
+						env.setTile(shop, Tile{Type: LootShopTile, Owner: heroName})
 						env.Shops = append(env.Shops, shop)
 						goto nextHero
 					}
@@ -93,14 +123,29 @@ func CreateEnvironment(width, height int, heroNames []string) *Environment {
 		}
 	nextHero:
 	}
+}
 
-	return env
+// setTile sets a tile at the given position in the mall grid structure
+func (env *Environment) setTile(pos Position, tile Tile) {
+	gridX := pos.X / GridSize
+	gridY := pos.Y / GridSize
+	tileX := pos.X % GridSize
+	tileY := pos.Y % GridSize
+
+	if gridX >= 0 && gridX < MallSize && gridY >= 0 && gridY < MallSize {
+		env.Mall.Grids[gridY][gridX].Tiles[tileY][tileX] = tile
+	}
 }
 
 // GetTile returns the tile at the given position
 func (env *Environment) GetTile(pos Position) Tile {
-	if tile, ok := env.Grid[pos]; ok {
-		return tile
+	gridX := pos.X / GridSize
+	gridY := pos.Y / GridSize
+	tileX := pos.X % GridSize
+	tileY := pos.Y % GridSize
+
+	if gridX >= 0 && gridX < MallSize && gridY >= 0 && gridY < MallSize {
+		return env.Mall.Grids[gridY][gridX].Tiles[tileY][tileX]
 	}
 	return Tile{Type: NormalTile}
 }

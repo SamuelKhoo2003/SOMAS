@@ -18,12 +18,22 @@ var TileTypeName = map[TileType]string{
 // Tile represents a tile in the mall grid
 type Tile struct {
 	Type  TileType
-	Owner string // For LootShopTile: which hero owns this shop (empty for other tiles)
+	Owner string // Owner name for LootShopTile
+}
+
+// Grid represents a GridSize x GridSize section of tiles
+type Grid struct {
+	Tiles [GridSize][GridSize]Tile
+}
+
+// Mall represents a MallSize x MallSize grid of Grids
+type Mall struct {
+	Grids [MallSize][MallSize]Grid
 }
 
 // Environment represents the game environment
 type Environment struct {
-	Grid        map[Position]Tile
+	Mall        Mall
 	Exits       []Position
 	Shops       []Position
 	LootedShops map[Position]bool // Track which shops have been looted

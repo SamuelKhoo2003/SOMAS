@@ -8,9 +8,9 @@ from pathlib import Path
 # Pygame setup
 # ---------------------------
 pygame.init()
-GRID_SIZE = 8
-CELL_SIZE = 100
-SIDEBAR_SIZE = 300
+GRID_SIZE = 12
+CELL_SIZE = 60
+SIDEBAR_SIZE = 250
 SIDEBAR_PADDING = 20
 SCREEN_SIZE = GRID_SIZE * CELL_SIZE
 screen = pygame.display.set_mode((SCREEN_SIZE + SIDEBAR_SIZE, SCREEN_SIZE))
@@ -46,7 +46,7 @@ floor_image = TILE_IMAGES["floor"]
 # Socket listener setup
 # ---------------------------
 HOST = "127.0.0.1"
-PORT = 5000
+PORT = 5001
 
 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 sock.bind((HOST, PORT))

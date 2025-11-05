@@ -354,30 +354,32 @@ func MakeGameServer(iterations, turns int) *GameServer {
 	// Create environment with mall tiles, exits, and loot shops
 	// First collect hero names for shop assignment
 	heroNames := []string{"Dwarf", "Elf", "Troll", "Orc"}
-	serv.environment = infra.CreateEnvironment(serv.gridWidth, serv.gridHeight, heroNames)
+	serv.environment = infra.CreateEnvironment(heroNames)
 
 	// set GameRunner to bind RunTurn to BaseServer
 	serv.SetGameRunner(serv)
 
 	// Initialise socket
-	if err := serv.InitSocket("127.0.0.1:5000"); err != nil {
+	if err := serv.InitSocket("127.0.0.1:5001"); err != nil {
 		fmt.Fprintf(os.Stderr, "Socket init failed: %v\n", err)
 	}
 
 	names := [4]string{"Dwarf", "Elf", "Troll", "Orc"}
+
+	// Determine the four central positions for an even-dimension grid (e.g., 12x12 → (5,5), (5,6), (6,6), (6,5))
+	cx1, cx2 := serv.gridWidth/2-1, serv.gridWidth/2
+	cy1, cy2 := serv.gridHeight/2-1, serv.gridHeight/2
+	startPositions := []infra.Position{
+		{X: cx1, Y: cy1},
+		{X: cx1, Y: cy2},
+		{X: cx2, Y: cy2},
+		{X: cx2, Y: cy1},
+	}
+	// Shuffle to assign heroes randomly among the four center tiles
+	rand.Shuffle(len(startPositions), func(i, j int) { startPositions[i], startPositions[j] = startPositions[j], startPositions[i] })
+
 	for i := 0; i < infra.NumControllers; i++ {
-		// Place heroes at random positions, but not on exits
-		var pos infra.Position
-		for {
-			pos = infra.Position{
-				X: rand.Intn(serv.gridWidth),
-				Y: rand.Intn(serv.gridHeight),
-			}
-			// Make sure starting position is not an exit
-			if !serv.environment.IsExit(pos) {
-				break
-			}
-		}
+		pos := startPositions[i]
 
 		var gc infra.IGameController = agents.GetUserGameController(serv, pos, names[i])
 
