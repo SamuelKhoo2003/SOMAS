@@ -2,7 +2,14 @@ import json
 import socket
 import pygame
 import subprocess
+import os
 from pathlib import Path
+
+# ---------------------------
+# Assert CI mode
+# ---------------------------
+CI_MODE = os.environ.get("CI", "false").lower() == "true"
+
 
 # ---------------------------
 # Pygame setup
@@ -115,7 +122,7 @@ def arrow_clicked(rect, mouse_pos):
 current_index = 0
 selected_hero = None
 running = True
-while running:
+while running and not CI_MODE:
     mouse = pygame.mouse.get_pos()
     click = False
 
