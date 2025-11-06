@@ -10,15 +10,15 @@ from pathlib import Path
 pygame.init()
 GRID_SIZE = 12
 CELL_SIZE = 60
-SIDEBAR_SIZE = 250
-SIDEBAR_PADDING = 20
+SIDEBAR_SIZE = 220
+SIDEBAR_PADDING = 16
 SCREEN_SIZE = GRID_SIZE * CELL_SIZE
 screen = pygame.display.set_mode((SCREEN_SIZE + SIDEBAR_SIZE, SCREEN_SIZE))
 pygame.display.set_caption("Manic Maell-Strom")
 clock = pygame.time.Clock()
-font = pygame.font.SysFont("monospace", 30, bold=True)
-button_font = pygame.font.SysFont("monospace", 24, bold=True)
-sidebar_font = pygame.font.SysFont("monospace", 20)
+font = pygame.font.SysFont("monospace", 24, bold=True)
+button_font = pygame.font.SysFont("monospace", 18, bold=True)
+sidebar_font = pygame.font.SysFont("monospace", 16)
 
 # ---------------------------
 # Load assets
@@ -32,9 +32,16 @@ def load_scaled_image(path, size):
     return pygame.transform.scale(img, size)
 
 # Tile textures
-for name in ["floor", "portal", "shop", "shop_looted"]:
+for name in ["floor", "portal", "shop", "shop_looted", "search", "black"]:
     TILE_IMAGES[name] = load_scaled_image(ASSETS_DIR / f"{name}.png", (CELL_SIZE, CELL_SIZE))
-TILE_MAP = {"empty": "floor", "exit": "portal", "shop": "shop", "looted_shop": "shop_looted"}
+TILE_MAP = {
+    "empty": "floor",
+    "exit": "portal",
+    "shop": "shop",
+    "looted_shop": "shop_looted",
+    "search": "search",
+    "locked": "black",
+}
 
 # Hero textures
 for name in ["dwarf", "elf", "troll", "orc"]:
@@ -82,6 +89,11 @@ print(f"Received {len(grids)} game states.")
 conn.close()
 sock.close()
 
+if grids:
+    GRID_SIZE = len(grids[0]["board"])
+    SCREEN_SIZE = GRID_SIZE * CELL_SIZE
+    screen = pygame.display.set_mode((SCREEN_SIZE + SIDEBAR_SIZE, SCREEN_SIZE))
+
 # ---------------------------
 # Helper functions
 # ---------------------------
@@ -127,17 +139,34 @@ while running:
             rect = pygame.Rect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE)
             screen.blit(floor_image, (x * CELL_SIZE, y * CELL_SIZE))
             tile_type = tile["type"]
+
+            # If there's a hero, first draw the underlying tile, then the hero on top
             if tile_type == "hero":
+                # Draw the underlying tile first
+                underlying_tile_type = tile.get("tileType", "empty")
+                texture_key = TILE_MAP.get(underlying_tile_type, "floor")
+                tile_img = TILE_IMAGES.get(texture_key)
+                if tile_img:
+                    screen.blit(tile_img, (x * CELL_SIZE, y * CELL_SIZE))
+
+                # Then draw the hero on top
                 hero_char = tile.get("name", "?")
-                img = HERO_IMAGES.get(hero_char.upper())
+                hero_img = HERO_IMAGES.get(hero_char.upper())
+                if hero_img:
+                    screen.blit(hero_img, (x * CELL_SIZE, y * CELL_SIZE))
+
+                # Check for hover to show hero stats
                 if rect.collidepoint(mouse):
                     for hero in grid["heroes"]:
                         if hero["name"][0].upper() == hero_char.upper():
                             selected_hero = hero
             else:
-                img = TILE_IMAGES[TILE_MAP.get(tile_type, "floor")]
-            if img:
-                screen.blit(img, (x * CELL_SIZE, y * CELL_SIZE))
+                # No hero - just draw the tile
+                texture_key = TILE_MAP.get(tile_type, "floor")
+                img = TILE_IMAGES.get(texture_key)
+                if img:
+                    screen.blit(img, (x * CELL_SIZE, y * CELL_SIZE))
+
             pygame.draw.rect(screen, (50, 50, 50), rect, 1)
 
     # Arrows
@@ -164,7 +193,7 @@ while running:
 
     if selected_hero:
         stats_y = sidebar_y + 3 * SIDEBAR_PADDING
-        for key in ["name", "energy", "looted"]:
+        for key in ["name", "energy", "loot"]:
             if key in selected_hero:
                 text = sidebar_font.render(f"{key.title()}: {selected_hero[key]}", True, (255, 255, 255))
                 screen.blit(text, (sidebar_x, stats_y))

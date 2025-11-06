@@ -2,32 +2,31 @@
 
 ## Overview
 
-A multi-agent simulation system where 4 heroes navigate through a mall grid, loot their designated shops, and find exits to complete the game. Built with Go and the `basePlatformSOMAS` framework.
+A multi-agent simulation system where 4 heroes navigate through a mall grid, loot randomly stocked shops, and find exits to complete the game. Built with Go and the `basePlatformSOMAS` framework.
 
 ## Game Mechanics
 
 ### Objective
-- Each hero must loot their own designated shop
+- Each controller of each hero wants to maximise their heros loot
 - All heroes must exit the mall
 - **Victory Condition**: All shops looted AND all heroes exited
 
 ### Game World
-- **Grid Size**: 8x8 tiles
-- **Exits**: 4 corners `(0,0), (7,0), (0,7), (7,7)`
-- **Shops**: Randomly placed, one per hero (cannot overlap or be on exits)
-- **Tile Types**: Normal, Exit, Loot Shop
+- **Grid Size**: 12x12 tiles
+- **Exits**: One per edge, placed randomly (avoids corners where possible)
+- **Shops**: Randomly placed (default 8), each assigned a loot value between 1 and 3
+- **Tile Types**: Normal, Exit, Loot Shop (Tile can be locked if not revealed)
 
 ### Heroes
 - **4 Controllers**: Dwarf, Elf, Troll, Orc
 - **Starting Energy**: 5 per iteration
-- **Movement**: North, South, East, West (with wrap-around)
+- **Movement**: North, South, East, West (no wrap-around)
 - **Energy Consumption**: 1 energy per movement
 
 ### Shop System
-- Each hero has a **unique shop** assigned at game start
-- Heroes can **only loot their own shop** (no interaction at others' shops)
-- Looting restores 1 energy (up to max)
-- Shop positions are **randomly generated** each game
+- Heroes can **loot any shop** 
+- Looting awards that shop's loot value (energy and score) up to the hero's max energy
+- Shop positions and loot values are **randomly generated** each game
 
 ## MVP Features
 
@@ -40,13 +39,12 @@ A multi-agent simulation system where 4 heroes navigate through a mall grid, loo
 
 2. **Movement System**
    - Four-directional movement (North, South, East, West)
-   - Pac-Man style wrap-around boundaries
    - Energy consumption per move
 
 3. **Environment**
    - Mall tiles (normal floor)
    - Exit tiles at corners
-   - Loot shops with ownership system
+   - Loot shops
    - Random shop placement
 
 4. **Game Server**
@@ -73,17 +71,17 @@ A multi-agent simulation system where 4 heroes navigate through a mall grid, loo
 ## Game Flow
 
 ### Initialization
-1. Create 8x8 grid environment
-2. Place 4 exits at corners
-3. Randomly place 4 shops (one per hero)
-4. Spawn 4 heroes at random non-exit positions
-5. Assign each hero their shop and known exits
+1. Create 12x12 grid environment
+2. Place 4 exits randomly (one per side, locked until revealed)
+3. Randomly place loot shops with per-shop loot values
+4. Spawn 4 heroes at random non-exit tiles
+
 
 ### Each Turn
 1. Check energy exhaustion → skip iteration if needed
 2. Set intelligent movement directions
 3. Execute movement (consume energy)
-4. Check shop interactions (loot if at own shop)
+4. Check shop interactions
 5. Check exit conditions (mark as exited)
 6. Display grid state
 7. Check victory condition
@@ -95,13 +93,13 @@ A multi-agent simulation system where 4 heroes navigate through a mall grid, loo
 
 ## Strategy System
 
-### Movement Priority
-1. **Priority 1**: If haven't looted own shop → go to own shop
-2. **Priority 2**: If looted shop → go to nearest exit
+### Movement Priority (Need to Overhaul this into a voting system)
+1. **Priority 1**: If not carrying loot → head to nearest known unlooted shop
+2. **Priority 2**: If carrying loot → go to nearest exit
 3. **Priority 3**: If know exits → go to nearest exit
-4. **Fallback**: Random movement
+4. **Fallback**: Move toward any known shop, otherwise random
 
-### Pathfinding
+### Pathfinding (Need to Overhaul this into a voting system)
 - Uses Manhattan distance
 - Considers wrap-around for shortest path
 - Prefers horizontal or vertical movement
@@ -136,7 +134,7 @@ go run .
 
 ## Key Design Decisions
 
-1. **Shop Ownership**: Each hero can only interact with their assigned shop
+1. **Shop Ownership**: There is no shop ownership only random values of loot at each shop
 2. **State Persistence**: Memory (known exits/shops) persists across iterations
 3. **Energy Reset**: Energy resets each iteration, but loot status persists
 4. **Communication**: Only allowed between iterations (MVP requirement)

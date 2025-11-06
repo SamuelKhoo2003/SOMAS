@@ -16,12 +16,11 @@ type UserGameController struct {
 	Action      infra.Action
 
 	// Memory and strategy
-	KnownExits      []infra.Position // Known exit positions
-	KnownShops      []infra.Position // Known shop positions (all shops)
-	MyShop          *infra.Position  // My own shop position (can only loot this one)
-	HasLootedMyShop bool             // Track if hero has looted their own shop
-	TargetExit      *infra.Position  // Current target exit
-	TargetShop      *infra.Position  // Current target shop (if energy low)
+	KnownExits       []infra.Position // Known exit positions
+	KnownShops       []infra.Position // Known shop positions (all shops)
+	LootedShopMemory map[infra.Position]bool
+	TargetExit       *infra.Position // Current target exit
+	TargetShop       *infra.Position // Current target shop (if energy low)
 }
 
 func (ugc *UserGameController) GetName() string {
@@ -60,8 +59,8 @@ func (ugc *UserGameController) DoMovement() {
 		ugc.Pos.Y += delta.Y
 
 		// wrap around grid (Pac-Man style)
-		ugc.Pos.X = (ugc.Pos.X + infra.StartingGridWidth) % infra.StartingGridWidth
-		ugc.Pos.Y = (ugc.Pos.Y + infra.StartingGridHeight) % infra.StartingGridHeight
+		ugc.Pos.X = (ugc.Pos.X + infra.GridWidth) % infra.GridWidth
+		ugc.Pos.Y = (ugc.Pos.Y + infra.GridHeight) % infra.GridHeight
 
 		ugc.Energy--
 	}
@@ -81,34 +80,35 @@ func (ugc *UserGameController) DecideMovementDirection() infra.Direction {
 	// Strategy: Prioritize reaching target
 	var targetPos *infra.Position
 
-	// Priority 1: If haven't looted my shop yet, go to my shop first (regardless of energy)
-	if !ugc.HasLootedMyShop && ugc.MyShop != nil {
-		targetPos = ugc.MyShop
-	}
-
-	// Priority 2: If already looted my shop, go to exit (this is the main goal after looting)
-	if targetPos == nil && ugc.HasLootedMyShop {
-		if len(ugc.KnownExits) > 0 {
-			nearestExit := ugc.findNearestPosition(ugc.KnownExits)
-			if nearestExit != nil {
-				targetPos = nearestExit
-			}
-		}
-	}
-
-	// Priority 3: If no specific target but we know exits, try to reach nearest exit
-	if targetPos == nil && len(ugc.KnownExits) > 0 {
-		nearestExit := ugc.findNearestPosition(ugc.KnownExits)
-		if nearestExit != nil {
-			targetPos = nearestExit
-		}
-	}
-
-	// Priority 4: Fallback - if we don't know our shop but know other shops, try any shop
-	if targetPos == nil && ugc.MyShop == nil && len(ugc.KnownShops) > 0 {
-		nearestShop := ugc.findNearestPosition(ugc.KnownShops)
-		if nearestShop != nil {
+	// Priority 1: If we haven't collected loot yet, head to the nearest known unlooted shop.
+	if ugc.GetLootAmount() == 0 {
+		if nearestShop := ugc.findNearestUnlootedShop(); nearestShop != nil {
 			targetPos = nearestShop
+			ugc.TargetShop = nearestShop
+		}
+	}
+
+	// Priority 2: If we already carry loot, head to the nearest known exit.
+	if targetPos == nil && ugc.GetLootAmount() > 0 && len(ugc.KnownExits) > 0 {
+		if nearestExit := ugc.findNearestPosition(ugc.KnownExits); nearestExit != nil {
+			targetPos = nearestExit
+			ugc.TargetExit = nearestExit
+		}
+	}
+
+	// Priority 3: Even without loot, gravitate toward the closest exit we know.
+	if targetPos == nil && len(ugc.KnownExits) > 0 {
+		if nearestExit := ugc.findNearestPosition(ugc.KnownExits); nearestExit != nil {
+			targetPos = nearestExit
+			ugc.TargetExit = nearestExit
+		}
+	}
+
+	// Priority 4: Fallback - if we don't know exits but we do know shops, head to the nearest shop.
+	if targetPos == nil && len(ugc.KnownShops) > 0 {
+		if nearestShop := ugc.findNearestPosition(ugc.KnownShops); nearestShop != nil {
+			targetPos = nearestShop
+			ugc.TargetShop = nearestShop
 		}
 	}
 
@@ -124,34 +124,6 @@ func (ugc *UserGameController) DecideMovementDirection() infra.Direction {
 
 // DecideAction decides what action to perform
 func (ugc *UserGameController) DecideAction() infra.Action {
-	if ugc.HasExited() || ugc.Energy <= 0 {
-		return infra.NoAction
-	}
-
-	// If we don't know any exits or shops, explore
-	if len(ugc.KnownExits) == 0 && len(ugc.KnownShops) == 0 {
-		if ugc.Energy >= infra.ActionCost[infra.ExploreMall] {
-			return infra.ExploreMall
-		}
-	}
-
-	// If we know exits but energy is low, explore more to find shops
-	if len(ugc.KnownExits) > 0 && ugc.Energy <= 2 && len(ugc.KnownShops) == 0 {
-		if ugc.Energy >= infra.ActionCost[infra.ExploreMall] {
-			return infra.ExploreMall
-		}
-	}
-
-	// If we have target and enough energy, don't explore (save energy)
-	if ugc.TargetExit != nil || ugc.TargetShop != nil {
-		return infra.NoAction
-	}
-
-	// Default: explore if we have energy
-	if ugc.Energy >= infra.ActionCost[infra.ExploreMall] {
-		return infra.ExploreMall
-	}
-
 	return infra.NoAction
 }
 
@@ -173,6 +145,20 @@ func (ugc *UserGameController) findNearestPosition(positions []infra.Position) *
 	}
 
 	return &nearest
+}
+
+func (ugc *UserGameController) findNearestUnlootedShop() *infra.Position {
+	if len(ugc.KnownShops) == 0 {
+		return nil
+	}
+	candidates := make([]infra.Position, 0, len(ugc.KnownShops))
+	for _, shop := range ugc.KnownShops {
+		if ugc.LootedShopMemory[shop] {
+			continue
+		}
+		candidates = append(candidates, shop)
+	}
+	return ugc.findNearestPosition(candidates)
 }
 
 // Helper: Calculate Manhattan distance
@@ -200,28 +186,28 @@ func (ugc *UserGameController) directionTowards(target *infra.Position) infra.Di
 	// Handle wrap-around (Pac-Man style) - choose shortest path
 	// Calculate both direct and wrap-around distances, choose shorter
 	dxDirect := abs(dx)
-	dxWrap := abs(dx + infra.StartingGridWidth)
-	if abs(dx-infra.StartingGridWidth) < dxWrap {
-		dxWrap = abs(dx - infra.StartingGridWidth)
+	dxWrap := abs(dx + infra.GridWidth)
+	if abs(dx-infra.GridWidth) < dxWrap {
+		dxWrap = abs(dx - infra.GridWidth)
 	}
 	if dxWrap < dxDirect {
 		if dx > 0 {
-			dx -= infra.StartingGridWidth
+			dx -= infra.GridWidth
 		} else {
-			dx += infra.StartingGridWidth
+			dx += infra.GridWidth
 		}
 	}
 
 	dyDirect := abs(dy)
-	dyWrap := abs(dy + infra.StartingGridHeight)
-	if abs(dy-infra.StartingGridHeight) < dyWrap {
-		dyWrap = abs(dy - infra.StartingGridHeight)
+	dyWrap := abs(dy + infra.GridHeight)
+	if abs(dy-infra.GridHeight) < dyWrap {
+		dyWrap = abs(dy - infra.GridHeight)
 	}
 	if dyWrap < dyDirect {
 		if dy > 0 {
-			dy -= infra.StartingGridHeight
+			dy -= infra.GridHeight
 		} else {
-			dy += infra.StartingGridHeight
+			dy += infra.GridHeight
 		}
 	}
 
@@ -264,24 +250,35 @@ func (ugc *UserGameController) AddKnownShop(pos infra.Position) {
 	// Check if already known
 	for _, known := range ugc.KnownShops {
 		if known.X == pos.X && known.Y == pos.Y {
+			if _, ok := ugc.LootedShopMemory[pos]; !ok {
+				ugc.LootedShopMemory[pos] = false
+			}
 			return
 		}
 	}
 	ugc.KnownShops = append(ugc.KnownShops, pos)
+	ugc.LootedShopMemory[pos] = false
 	// Update target
-	ugc.TargetShop = ugc.findNearestPosition(ugc.KnownShops)
+	ugc.TargetShop = ugc.findNearestUnlootedShop()
 }
 
-// SetMyShop sets the hero's own shop position (can only loot this one)
-func (ugc *UserGameController) SetMyShop(pos infra.Position) {
-	ugc.MyShop = &pos
-	// Also add to KnownShops for general knowledge
+// MarkShopLooted records that a known shop has been looted.
+func (ugc *UserGameController) MarkShopLooted(pos infra.Position) {
 	ugc.AddKnownShop(pos)
+	ugc.LootedShopMemory[pos] = true
+	if ugc.TargetShop != nil && ugc.TargetShop.X == pos.X && ugc.TargetShop.Y == pos.Y {
+		ugc.TargetShop = nil
+	}
 }
 
-// Return if hero has looted their shop
+// IsShopKnownLooted reports whether this controller believes the shop has been looted.
+func (ugc *UserGameController) IsShopKnownLooted(pos infra.Position) bool {
+	return ugc.LootedShopMemory[pos]
+}
+
+// Return true if hero currently carries any loot
 func (ugc *UserGameController) HasLoot() bool {
-	return ugc.HasLootedMyShop
+	return ugc.BaseGameController.GetLootAmount() > 0
 }
 
 // ProcessDiscovery processes discoveries from exploration
@@ -317,8 +314,7 @@ func GetUserGameController(funcs agent.IExposedServerFunctions[infra.IGameContro
 		Action:             infra.NoAction,
 		KnownExits:         []infra.Position{},
 		KnownShops:         []infra.Position{},
-		MyShop:             nil,
-		HasLootedMyShop:    false,
+		LootedShopMemory:   make(map[infra.Position]bool),
 		TargetExit:         nil,
 		TargetShop:         nil,
 	}

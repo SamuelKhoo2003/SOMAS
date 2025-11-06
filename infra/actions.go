@@ -11,7 +11,7 @@ const (
 )
 
 var ActionCost = map[Action]int{
-	ExploreMall:   1,
+	ExploreMall:   1, // Need to use as currently no energy is being subtracted
 	UseEscalator:  2,
 	Warp:          3,
 	ActivateTimer: 2,

@@ -11,6 +11,7 @@ type BaseGameController struct {
 	Pos           Position
 	Energy        int
 	HasExitedFlag bool
+	Loot          int
 }
 
 // base implementation of DoMessaging
@@ -45,11 +46,27 @@ func (bgc *BaseGameController) AddEnergy(amount int) {
 	}
 }
 
+func (bgc *BaseGameController) AddLoot(amount int) {
+	if amount <= 0 {
+		return
+	}
+	bgc.Loot += amount
+}
+
+func (bgc *BaseGameController) GetLootAmount() int {
+	return bgc.Loot
+}
+
+func (bgc *BaseGameController) ResetLoot() {
+	bgc.Loot = 0
+}
+
 // constructor for BaseGameController
 func GetBaseGameController(funcs agent.IExposedServerFunctions[IGameController], pos Position) *BaseGameController {
 	return &BaseGameController{
 		BaseAgent: agent.CreateBaseAgent(funcs),
 		Pos:       pos,
 		Energy:    StartingEnergy,
+		Loot:      0,
 	}
 }

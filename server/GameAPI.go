@@ -9,15 +9,18 @@ import (
 
 // JSONTile represents a single tile for output
 type JSONTile struct {
-	Type string `json:"type"`
-	Name string `json:"name,omitempty"`
+	Type      string `json:"type"`
+	Name      string `json:"name,omitempty"`
+	TileType  string `json:"tileType,omitempty"`  // Underlying tile type when hero is present
+	LootValue int    `json:"lootValue,omitempty"`
+	Looted    bool   `json:"looted,omitempty"`
 }
 
 // HeroStats for output
 type HeroStats struct {
 	Name   string `json:"name"`
 	Energy int    `json:"energy"`
-	Loot   bool   `json:"looted"`
+	Loot   int    `json:"loot"`
 }
 
 // GameIteration represents a single frame/output
@@ -48,25 +51,49 @@ func StreamGameIteration(serv *GameServer, iteration, turn int) error {
 		row := make([]JSONTile, serv.GridWidth())
 		for x := 0; x < serv.GridWidth(); x++ {
 			pos := infra.Position{X: x, Y: y}
-			if gc, ok := gridLookup[pos]; ok {
-				heroChar := []rune(gc.GetName())[0]
-				row[x] = JSONTile{
-					Type: "hero",
-					Name: string(heroChar),
-				}
+
+			// Always get the underlying tile information
+			var tileType string
+			var lootValue int
+			var looted bool
+
+			if !serv.Environment().IsRegionUnlockedAt(pos) {
+				tileType = "locked"
 			} else {
 				tile := serv.Environment().GetTile(pos)
 				switch tile.Type {
 				case infra.ExitTile:
-					row[x] = JSONTile{Type: "exit"}
+					tileType = "exit"
+				case infra.SearchTile:
+					tileType = "search"
 				case infra.LootShopTile:
-					if serv.Environment().IsShopLooted(pos) {
-						row[x] = JSONTile{Type: "looted_shop"}
+					looted = serv.Environment().IsShopLooted(pos)
+					lootValue = serv.Environment().GetShopLoot(pos)
+					if looted {
+						tileType = "looted_shop"
 					} else {
-						row[x] = JSONTile{Type: "shop"}
+						tileType = "shop"
 					}
 				default:
-					row[x] = JSONTile{Type: "empty"}
+					tileType = "empty"
+				}
+			}
+
+			// Check if hero is at this position
+			if gc, ok := gridLookup[pos]; ok {
+				heroChar := []rune(gc.GetName())[0]
+				row[x] = JSONTile{
+					Type:      "hero",
+					Name:      string(heroChar),
+					TileType:  tileType,
+					LootValue: lootValue,
+					Looted:    looted,
+				}
+			} else {
+				row[x] = JSONTile{
+					Type:      tileType,
+					LootValue: lootValue,
+					Looted:    looted,
 				}
 			}
 		}
@@ -79,7 +106,7 @@ func StreamGameIteration(serv *GameServer, iteration, turn int) error {
 		heroes = append(heroes, HeroStats{
 			Name:   gc.GetName(),
 			Energy: gc.GetEnergy(),
-			Loot:   gc.HasLoot(),
+			Loot:   gc.GetLootAmount(),
 		})
 	}
 

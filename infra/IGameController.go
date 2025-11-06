@@ -35,6 +35,11 @@ type IGameController interface {
 	// check if hero has loot
 	HasLoot() bool
 
+	// loot accounting
+	AddLoot(int)
+	GetLootAmount() int
+	ResetLoot()
+
 	// set exit status
 	SetExited(bool)
 
