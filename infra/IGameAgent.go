@@ -2,9 +2,9 @@ package infra
 
 import "github.com/MattSScott/basePlatformSOMAS/v2/pkg/agent"
 
-type IGameController interface {
+type IGameAgent interface {
 	// embed functionality from package
-	agent.IAgent[IGameController]
+	agent.IAgent[IGameAgent]
 	// perform messaging action
 	DoMessaging()
 	// get 2D grid pos

@@ -15,11 +15,11 @@ import (
 
 type GameServer struct {
 	// embed functionality from package...
-	// ...and tell BaseServer we're using IGameController
-	*server.BaseServer[infra.IGameController]
+	// ...and tell BaseServer we're using IGameAgent
+	*server.BaseServer[infra.IGameAgent]
 
 	gridWidth, gridHeight int
-	grid                  map[infra.Position]infra.IGameController
+	grid                  map[infra.Position]infra.IGameAgent
 	environment           *infra.Environment
 	conn                  net.Conn
 }
@@ -91,7 +91,7 @@ func (serv *GameServer) PrintGrid() {
 	fmt.Println("Current Grid State:")
 
 	// Build a quick lookup from reported positions
-	gridLookup := make(map[infra.Position]infra.IGameController)
+	gridLookup := make(map[infra.Position]infra.IGameAgent)
 	for _, gc := range serv.GetAgentMap() {
 		if !gc.HasExited() {
 			gridLookup[gc.GetPos()] = gc
@@ -189,7 +189,7 @@ func (serv *GameServer) SetMyIntelligentMovementDirections() {
 // make all agents move - one hero moves per turn to prevent collisions
 func (serv *GameServer) RunMovementTurn() {
 	// Get all non-exited heroes
-	var activeHeroes []infra.IGameController
+	var activeHeroes []infra.IGameAgent
 	for _, gc := range serv.GetAgentMap() {
 		if !gc.HasExited() {
 			activeHeroes = append(activeHeroes, gc)
@@ -211,7 +211,7 @@ func (serv *GameServer) RunMovementTurn() {
 	}
 }
 
-func (serv *GameServer) canMove(current infra.Position, dir infra.Direction, movingHero infra.IGameController) bool {
+func (serv *GameServer) canMove(current infra.Position, dir infra.Direction, movingHero infra.IGameAgent) bool {
 	if dir == infra.NoDirection {
 		return false
 	}
@@ -245,7 +245,7 @@ func (serv *GameServer) nextPosition(current infra.Position, dir infra.Direction
 	return next, true
 }
 
-func (serv *GameServer) pickFallbackDirection(current infra.Position, preferred infra.Direction, hero infra.IGameController) infra.Direction {
+func (serv *GameServer) pickFallbackDirection(current infra.Position, preferred infra.Direction, hero infra.IGameAgent) infra.Direction {
 	if preferred != infra.NoDirection && serv.canMove(current, preferred, hero) {
 		return preferred
 	}
@@ -469,10 +469,10 @@ func (serv *GameServer) Start() {
 func MakeGameServer(iterations, turns int) *GameServer {
 	// embed BaseServer: maxTimeout = 10ms, maxThreads = 100
 	serv := &GameServer{
-		BaseServer: server.CreateBaseServer[infra.IGameController](iterations, turns, 10*time.Millisecond, 100),
+		BaseServer: server.CreateBaseServer[infra.IGameAgent](iterations, turns, 10*time.Millisecond, 100),
 		gridWidth:  infra.GridWidth,
 		gridHeight: infra.GridHeight,
-		grid:       make(map[infra.Position]infra.IGameController),
+		grid:       make(map[infra.Position]infra.IGameAgent),
 	}
 
 	// Create environment with mall tiles, exits, search tiles, and loot shops
@@ -507,7 +507,7 @@ func MakeGameServer(iterations, turns int) *GameServer {
 	for i := 0; i < infra.NumControllers; i++ {
 		pos := startPositions[i]
 
-		var gc infra.IGameController = agents.GetUserGameController(serv, pos, names[i])
+		var gc infra.IGameAgent = agents.GetUserGameController(serv, pos, names[i])
 
 		if ugc, ok := gc.(*agents.UserGameController); ok {
 			// Heroes know all exits and shops from the start (they can see the mall layout)

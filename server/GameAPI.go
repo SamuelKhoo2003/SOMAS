@@ -11,7 +11,7 @@ import (
 type JSONTile struct {
 	Type      string `json:"type"`
 	Name      string `json:"name,omitempty"`
-	TileType  string `json:"tileType,omitempty"`  // Underlying tile type when hero is present
+	TileType  string `json:"tileType,omitempty"` // Underlying tile type when hero is present
 	LootValue int    `json:"lootValue,omitempty"`
 	Looted    bool   `json:"looted,omitempty"`
 }
@@ -39,7 +39,7 @@ func StreamGameIteration(serv *GameServer, iteration, turn int) error {
 	}
 
 	// Build tile grid
-	gridLookup := make(map[infra.Position]infra.IGameController)
+	gridLookup := make(map[infra.Position]infra.IGameAgent)
 	for _, gc := range serv.GetAgentMap() {
 		if !gc.HasExited() {
 			gridLookup[gc.GetPos()] = gc

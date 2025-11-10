@@ -114,8 +114,8 @@ SOMAS-CW-2025/
 │   ├── environment_types.go  # Tile & Environment types
 │   ├── movement.go           # Direction definitions
 │   ├── actions.go           # Action types
-│   ├── IGameController.go   # Controller interface
-│   └── BaseGameController.go # Base controller implementation
+│   ├── IGameAgent.go   # Controller interface
+│   └── BaseGameAgent.go # Base controller implementation
 ├── agents/                    # Agent layer
 │   └── UserGameController.go # Hero implementation with strategy
 └── server/                    # Server layer

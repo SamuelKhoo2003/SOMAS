@@ -7,10 +7,10 @@ import (
 	"github.com/jfgavin/SOMAS-CW-2025/infra"
 )
 
-// third tier of composition - embed BaseGameController..
+// third tier of composition - embed BaseGameAgent..
 // ... and add 'user specific' fields
 type UserGameController struct {
-	*infra.BaseGameController
+	*infra.BaseGameAgent
 	Name        string
 	MovementDir infra.Direction
 	Action      infra.Action
@@ -278,7 +278,7 @@ func (ugc *UserGameController) IsShopKnownLooted(pos infra.Position) bool {
 
 // Return true if hero currently carries any loot
 func (ugc *UserGameController) HasLoot() bool {
-	return ugc.BaseGameController.GetLootAmount() > 0
+	return ugc.BaseGameAgent.GetLootAmount() > 0
 }
 
 // ProcessDiscovery processes discoveries from exploration
@@ -306,16 +306,16 @@ func (ugc *UserGameController) DoMessaging() {
 }
 
 // constructor for UserGameController
-func GetUserGameController(funcs agent.IExposedServerFunctions[infra.IGameController], pos infra.Position, name string) *UserGameController {
+func GetUserGameController(funcs agent.IExposedServerFunctions[infra.IGameAgent], pos infra.Position, name string) *UserGameController {
 	return &UserGameController{
-		BaseGameController: infra.GetBaseGameController(funcs, pos),
-		Name:               name,
-		MovementDir:        infra.NoDirection,
-		Action:             infra.NoAction,
-		KnownExits:         []infra.Position{},
-		KnownShops:         []infra.Position{},
-		LootedShopMemory:   make(map[infra.Position]bool),
-		TargetExit:         nil,
-		TargetShop:         nil,
+		BaseGameAgent:    infra.GetBaseGameAgent(funcs, pos),
+		Name:             name,
+		MovementDir:      infra.NoDirection,
+		Action:           infra.NoAction,
+		KnownExits:       []infra.Position{},
+		KnownShops:       []infra.Position{},
+		LootedShopMemory: make(map[infra.Position]bool),
+		TargetExit:       nil,
+		TargetShop:       nil,
 	}
 }
