@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jfgavin/SOMAS-CW-2025/hero"
 	"github.com/jfgavin/SOMAS-CW-2025/infra"
 )
 
@@ -39,10 +40,10 @@ func StreamGameIteration(serv *GameServer, iteration, turn int) error {
 	}
 
 	// Build tile grid
-	gridLookup := make(map[infra.Position]infra.IGameAgent)
-	for _, gc := range serv.GetAgentMap() {
-		if !gc.HasExited() {
-			gridLookup[gc.GetPos()] = gc
+	gridLookup := make(map[infra.Position]hero.IHero)
+	for _, hero := range serv.heroes {
+		if !hero.HasExited() {
+			gridLookup[hero.GetPos()] = hero
 		}
 	}
 
@@ -80,8 +81,8 @@ func StreamGameIteration(serv *GameServer, iteration, turn int) error {
 			}
 
 			// Check if hero is at this position
-			if gc, ok := gridLookup[pos]; ok {
-				heroChar := []rune(gc.GetName())[0]
+			if hero, ok := gridLookup[pos]; ok {
+				heroChar := []rune(hero.GetName())[0]
 				row[x] = JSONTile{
 					Type:      "hero",
 					Name:      string(heroChar),
@@ -102,11 +103,11 @@ func StreamGameIteration(serv *GameServer, iteration, turn int) error {
 
 	// Build hero stats
 	var heroes []HeroStats
-	for _, gc := range serv.GetAgentMap() {
+	for _, hero := range serv.heroes {
 		heroes = append(heroes, HeroStats{
-			Name:   gc.GetName(),
-			Energy: gc.GetEnergy(),
-			Loot:   gc.GetLootAmount(),
+			Name:   hero.GetName(),
+			Energy: hero.GetEnergy(),
+			Loot:   hero.GetLootAmount(),
 		})
 	}
 

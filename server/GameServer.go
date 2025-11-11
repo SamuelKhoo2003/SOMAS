@@ -10,18 +10,20 @@ import (
 
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/server"
 	"github.com/jfgavin/SOMAS-CW-2025/agents"
+	"github.com/jfgavin/SOMAS-CW-2025/hero"
 	"github.com/jfgavin/SOMAS-CW-2025/infra"
 )
 
 type GameServer struct {
 	// embed functionality from package...
 	// ...and tell BaseServer we're using IGameAgent
-	*server.BaseServer[infra.IGameAgent]
+	*server.BaseServer[agents.IGameAgent]
 
 	gridWidth, gridHeight int
-	grid                  map[infra.Position]infra.IGameAgent
+	grid                  map[infra.Position]agents.IGameAgent
 	environment           *infra.Environment
 	conn                  net.Conn
+	heroes                map[hero.HeroType]hero.IHero
 }
 
 // RunTurn implementation - Move, show grid, and then Message
@@ -66,11 +68,11 @@ func (serv *GameServer) RunTurn(i, j int) {
 // just implement GameRunner
 func (serv *GameServer) RunStartOfIteration(int) {
 	fmt.Print("\n====================[ ITERATION BEGINNING ]====================\n")
-	for _, gc := range serv.GetAgentMap() {
-		gc.ResetEnergy()
-		gc.ResetLoot()
+	for _, hero := range serv.heroes {
+		hero.ResetEnergy()
+		hero.ResetLoot()
 		// Reset exit status for new iteration
-		gc.SetExited(false)
+		hero.SetExited(false)
 		// Note: Don't reset memory (KnownExits, KnownShops) - agents remember across iterations
 	}
 }
@@ -91,10 +93,10 @@ func (serv *GameServer) PrintGrid() {
 	fmt.Println("Current Grid State:")
 
 	// Build a quick lookup from reported positions
-	gridLookup := make(map[infra.Position]infra.IGameAgent)
-	for _, gc := range serv.GetAgentMap() {
-		if !gc.HasExited() {
-			gridLookup[gc.GetPos()] = gc
+	gridLookup := make(map[infra.Position]hero.IHero)
+	for _, hero := range serv.heroes {
+		if !hero.HasExited() {
+			gridLookup[hero.GetPos()] = hero
 		}
 	}
 
@@ -121,9 +123,9 @@ func (serv *GameServer) PrintGrid() {
 			}
 
 			// Check if hero is at this position
-			if gc, ok := gridLookup[pos]; ok {
+			if hero, ok := gridLookup[pos]; ok {
 				// Show hero + tile: e.g., "dS" = dero on shop, "e?" = edrick on search tile
-				heroChar := unicode.ToLower([]rune(gc.GetName())[0])
+				heroChar := unicode.ToLower([]rune(hero.GetName())[0])
 				fmt.Printf("%c%c", heroChar, tileChar)
 			} else {
 				// No hero - show tile only with space for alignment
@@ -140,9 +142,10 @@ func (serv *GameServer) PrintGrid() {
 func (serv *GameServer) SetRandomMovementDirections() {
 	movements := []infra.Direction{infra.North, infra.South, infra.West, infra.East}
 	for _, gc := range serv.GetAgentMap() {
-		// set random movement direction for this controller
+		hero := serv.heroes[gc.GetHeroType()]
+		// set random movement direction for this agent
 		index := rand.Intn(len(movements))
-		gc.SetMovementDir(serv.pickFallbackDirection(gc.GetPos(), movements[index], gc))
+		gc.SetMovementDir(serv.pickFallbackDirection(hero.GetPos(), movements[index], hero))
 
 		// delete this direction from the list, so it cannot be re-assigned this turn
 		movements[index] = movements[len(movements)-1]
@@ -164,23 +167,24 @@ func (serv *GameServer) SetRandomActions() {
 
 func (serv *GameServer) SetMyIntelligentMovementDirections() {
 	for _, gc := range serv.GetAgentMap() {
-		if !gc.HasExited() {
-			pos := gc.GetPos()
+		hero := serv.heroes[gc.GetHeroType()]
+		if !hero.HasExited() {
+			pos := hero.GetPos()
 			if serv.shouldSearch(pos) {
 
 				fmt.Printf("[%s] is on search tile at (%d,%d); holding position to attempt unlock.\n",
-					gc.GetName(), pos.X, pos.Y)
+					hero.GetName(), pos.X, pos.Y)
 				gc.SetMovementDir(infra.NoDirection)
 				continue
 			}
-			if ugc, ok := gc.(*agents.UserGameController); ok {
-				direction := ugc.DecideMovementDirection()
-				if !serv.canMove(pos, direction, gc) {
-					direction = serv.pickFallbackDirection(pos, direction, gc)
+			if uga, ok := gc.(*agents.UserGameAgent); ok {
+				direction := uga.DecideMovementDirection()
+				if !serv.canMove(pos, direction, hero) {
+					direction = serv.pickFallbackDirection(pos, direction, hero)
 				}
 				gc.SetMovementDir(direction)
 			} else {
-				gc.SetMovementDir(serv.pickFallbackDirection(pos, infra.NoDirection, gc))
+				gc.SetMovementDir(serv.pickFallbackDirection(pos, infra.NoDirection, hero))
 			}
 		}
 	}
@@ -189,29 +193,29 @@ func (serv *GameServer) SetMyIntelligentMovementDirections() {
 // make all agents move - one hero moves per turn to prevent collisions
 func (serv *GameServer) RunMovementTurn() {
 	// Get all non-exited heroes
-	var activeHeroes []infra.IGameAgent
-	for _, gc := range serv.GetAgentMap() {
-		if !gc.HasExited() {
-			activeHeroes = append(activeHeroes, gc)
+	var activeHeroes []hero.IHero
+	for _, hero := range serv.heroes {
+		if !hero.HasExited() {
+			activeHeroes = append(activeHeroes, hero)
 		}
 	}
 
 	// Only move one hero per turn (round-robin or first available)
 	if len(activeHeroes) > 0 {
 		// Try each hero in order until one successfully moves
-		for _, gc := range activeHeroes {
-			dir := gc.GetMovementDir()
-			if dir != infra.NoDirection && serv.canMove(gc.GetPos(), dir, gc) {
-				gc.DoMovement()
+		for _, hero := range activeHeroes {
+			dir := serv.GetGameAgentWithHero(hero.GetHeroType()).GetMovementDir()
+			if dir != infra.NoDirection && serv.canMove(hero.GetPos(), dir, hero) {
+				hero.DoMovement(dir)
 				fmt.Printf("[%s] moved %v to (%d,%d)\n",
-					gc.GetName(), dir, gc.GetPos().X, gc.GetPos().Y)
+					hero.GetName(), dir, hero.GetPos().X, hero.GetPos().Y)
 				break // Only one hero moves per turn
 			}
 		}
 	}
 }
 
-func (serv *GameServer) canMove(current infra.Position, dir infra.Direction, movingHero infra.IGameAgent) bool {
+func (serv *GameServer) canMove(current infra.Position, dir infra.Direction, movingHero hero.IHero) bool {
 	if dir == infra.NoDirection {
 		return false
 	}
@@ -224,8 +228,8 @@ func (serv *GameServer) canMove(current infra.Position, dir infra.Direction, mov
 	}
 
 	// Check if another hero is already at the target position
-	for _, gc := range serv.GetAgentMap() {
-		if gc != movingHero && !gc.HasExited() && gc.GetPos() == next {
+	for _, hero := range serv.heroes {
+		if hero.GetHeroType() != movingHero.GetHeroType() && !hero.HasExited() && hero.GetPos() == next {
 			return false // Position occupied by another hero
 		}
 	}
@@ -245,7 +249,7 @@ func (serv *GameServer) nextPosition(current infra.Position, dir infra.Direction
 	return next, true
 }
 
-func (serv *GameServer) pickFallbackDirection(current infra.Position, preferred infra.Direction, hero infra.IGameAgent) infra.Direction {
+func (serv *GameServer) pickFallbackDirection(current infra.Position, preferred infra.Direction, hero hero.IHero) infra.Direction {
 	if preferred != infra.NoDirection && serv.canMove(current, preferred, hero) {
 		return preferred
 	}
@@ -279,13 +283,14 @@ func (serv *GameServer) shouldSearch(pos infra.Position) bool {
 	return !serv.environment.Regions[gx][gy].Unlocked
 }
 
-// AssignSearchActions tags controllers that are standing on search tiles so they can unlock adjacent regions next turn.
+// AssignSearchActions tags agents that are standing on search tiles so they can unlock adjacent regions next turn.
 func (serv *GameServer) AssignSearchActions() {
 	for _, gc := range serv.GetAgentMap() {
-		if gc.HasExited() {
+		hero := serv.heroes[gc.GetHeroType()]
+		if hero.HasExited() {
 			continue
 		}
-		pos := gc.GetPos()
+		pos := hero.GetPos()
 		if serv.shouldSearch(pos) {
 			gc.SetAction(infra.ExploreMall)
 		} else {
@@ -297,20 +302,21 @@ func (serv *GameServer) AssignSearchActions() {
 // RunActionTurn executes queued actions (currently search) at the beginning of each turn.
 func (serv *GameServer) RunActionTurn() {
 	for _, gc := range serv.GetAgentMap() {
-		if gc.HasExited() {
+		hero := serv.heroes[gc.GetHeroType()]
+		if hero.HasExited() {
 			gc.SetAction(infra.NoAction)
 			continue
 		}
 		switch gc.GetAction() {
 		case infra.ExploreMall:
-			pos := gc.GetPos()
+			pos := hero.GetPos()
 			gx, gy, unlocked := serv.environment.TryUnlockFrom(pos)
 			if unlocked {
 				fmt.Printf("[%s] searched at (%d,%d) and unlocked region (%d,%d)!\n",
-					gc.GetName(), pos.X, pos.Y, gx, gy)
+					hero.GetName(), pos.X, pos.Y, gx, gy)
 			} else if serv.environment.CanSearchHere(pos) {
 				fmt.Printf("[%s] searched at (%d,%d) but the region was already unlocked.\n",
-					gc.GetName(), pos.X, pos.Y)
+					hero.GetName(), pos.X, pos.Y)
 			}
 			gc.SetAction(infra.NoAction)
 		default:
@@ -321,27 +327,27 @@ func (serv *GameServer) RunActionTurn() {
 
 // Check if heroes are on exit tiles and mark them as exited
 func (serv *GameServer) CheckExitConditions() {
-	for _, gc := range serv.GetAgentMap() {
-		if !gc.HasExited() && serv.environment.IsExit(gc.GetPos()) {
-			gc.SetExited(true)
-			fmt.Printf("[%s] has reached an exit and exited!\n", gc.GetName())
+	for _, hero := range serv.heroes {
+		if !hero.HasExited() && serv.environment.IsExit(hero.GetPos()) {
+			hero.SetExited(true)
+			fmt.Printf("[%s] has reached an exit and exited!\n", hero.GetName())
 		}
 	}
 }
 
 // Check if heroes are on loot shop tiles and allow interaction
 func (serv *GameServer) CheckLootShopInteractions() {
-	for _, gc := range serv.GetAgentMap() {
-		if !gc.HasExited() {
-			pos := gc.GetPos()
+	for _, hero := range serv.heroes {
+		if !hero.HasExited() {
+			pos := hero.GetPos()
 			if !serv.environment.IsLootShop(pos) {
 				continue
 			}
 
 			if serv.environment.IsShopLooted(pos) {
-				fmt.Printf("[%s] found an empty shop at (%d,%d).\n", gc.GetName(), pos.X, pos.Y)
-				if ugc, ok := gc.(*agents.UserGameController); ok {
-					ugc.MarkShopLooted(pos)
+				fmt.Printf("[%s] found an empty shop at (%d,%d).\n", hero.GetName(), pos.X, pos.Y)
+				if uga, ok := serv.GetGameAgentWithHero(hero.GetHeroType()).(*agents.UserGameAgent); ok {
+					uga.MarkShopLooted(pos)
 				}
 				continue
 			}
@@ -349,14 +355,14 @@ func (serv *GameServer) CheckLootShopInteractions() {
 			lootValue := serv.environment.GetShopLoot(pos)
 			serv.environment.MarkShopAsLooted(pos)
 			if lootValue > 0 {
-				gc.AddLoot(lootValue)
-				gc.AddEnergy(lootValue)
+				hero.AddLoot(lootValue)
+				hero.AddEnergy(lootValue)
 			}
-			if ugc, ok := gc.(*agents.UserGameController); ok {
-				ugc.MarkShopLooted(pos)
+			if uga, ok := serv.GetGameAgentWithHero(hero.GetHeroType()).(*agents.UserGameAgent); ok {
+				uga.MarkShopLooted(pos)
 			}
 			fmt.Printf("[%s] looted a shop at (%d,%d) for %d loot!\n",
-				gc.GetName(), pos.X, pos.Y, lootValue)
+				hero.GetName(), pos.X, pos.Y, lootValue)
 		}
 	}
 }
@@ -381,7 +387,7 @@ func (serv *GameServer) ShareInformationBetweenAgents() {
 
 	// Share information between all pairs of agents
 	for _, agent1 := range allAgents {
-		ugc1, ok1 := agent1.(*agents.UserGameController)
+		uga1, ok1 := agent1.(*agents.UserGameAgent)
 		if !ok1 {
 			continue
 		}
@@ -391,21 +397,21 @@ func (serv *GameServer) ShareInformationBetweenAgents() {
 				continue // Skip self
 			}
 
-			ugc2, ok2 := agent2.(*agents.UserGameController)
+			uga2, ok2 := agent2.(*agents.UserGameAgent)
 			if !ok2 {
 				continue
 			}
 
 			// Share exits
-			for _, exit := range ugc1.KnownExits {
-				ugc2.AddKnownExit(exit)
+			for _, exit := range uga1.KnownExits {
+				uga2.AddKnownExit(exit)
 			}
 
 			// Share shops
-			for _, shop := range ugc1.KnownShops {
-				ugc2.AddKnownShop(shop)
-				if ugc1.IsShopKnownLooted(shop) {
-					ugc2.MarkShopLooted(shop)
+			for _, shop := range uga1.KnownShops {
+				uga2.AddKnownShop(shop)
+				if uga1.IsShopKnownLooted(shop) {
+					uga2.MarkShopLooted(shop)
 				}
 			}
 		}
@@ -414,8 +420,8 @@ func (serv *GameServer) ShareInformationBetweenAgents() {
 
 // Check if iteration should be skipped (any hero has 0 energy)
 func (serv *GameServer) ShouldSkipIteration() bool {
-	for _, gc := range serv.GetAgentMap() {
-		if !gc.HasExited() && gc.GetEnergy() == 0 {
+	for _, hero := range serv.heroes {
+		if !hero.HasExited() && hero.GetEnergy() == 0 {
 			return true
 		}
 	}
@@ -425,8 +431,8 @@ func (serv *GameServer) ShouldSkipIteration() bool {
 // Check win condition: all heroes have exited AND all shops have been looted
 func (serv *GameServer) CheckWinCondition() bool {
 	// Check if all heroes have exited
-	for _, gc := range serv.GetAgentMap() {
-		if !gc.HasExited() {
+	for _, hero := range serv.heroes {
+		if !hero.HasExited() {
 			return false
 		}
 	}
@@ -469,10 +475,11 @@ func (serv *GameServer) Start() {
 func MakeGameServer(iterations, turns int) *GameServer {
 	// embed BaseServer: maxTimeout = 10ms, maxThreads = 100
 	serv := &GameServer{
-		BaseServer: server.CreateBaseServer[infra.IGameAgent](iterations, turns, 10*time.Millisecond, 100),
+		BaseServer: server.CreateBaseServer[agents.IGameAgent](iterations, turns, 10*time.Millisecond, 100),
 		gridWidth:  infra.GridWidth,
 		gridHeight: infra.GridHeight,
-		grid:       make(map[infra.Position]infra.IGameAgent),
+		grid:       make(map[infra.Position]agents.IGameAgent),
+		heroes:     make(map[hero.HeroType]hero.IHero),
 	}
 
 	// Create environment with mall tiles, exits, search tiles, and loot shops
@@ -490,7 +497,7 @@ func MakeGameServer(iterations, turns int) *GameServer {
 		fmt.Fprintf(os.Stderr, "Socket init failed: %v\n", err)
 	}
 
-	names := [4]string{"Dwarf", "Elf", "Troll", "Orc"}
+	names := [4]hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
 
 	// Determine the four central positions for an even-dimension grid (e.g., 12x12 → (5,5), (5,6), (6,6), (6,5))
 	cx1, cx2 := serv.gridWidth/2-1, serv.gridWidth/2
@@ -504,23 +511,25 @@ func MakeGameServer(iterations, turns int) *GameServer {
 	// Shuffle to assign heroes randomly among the four center tiles
 	rand.Shuffle(len(startPositions), func(i, j int) { startPositions[i], startPositions[j] = startPositions[j], startPositions[i] })
 
-	for i := 0; i < infra.NumControllers; i++ {
+	for i := 0; i < infra.NumAgents; i++ {
 		pos := startPositions[i]
 
-		var gc infra.IGameAgent = agents.GetUserGameController(serv, pos, names[i])
+		var hero hero.IHero = hero.GetBaseHero(pos, names[i])
+		var gc agents.IGameAgent = agents.GetUserGameAgent(serv, hero)
 
-		if ugc, ok := gc.(*agents.UserGameController); ok {
+		if uga, ok := gc.(*agents.UserGameAgent); ok {
 			// Heroes know all exits and shops from the start (they can see the mall layout)
 			for _, exitPos := range serv.environment.Exits {
-				ugc.AddKnownExit(exitPos)
+				uga.AddKnownExit(exitPos)
 			}
 			for _, shopPos := range serv.environment.Shops {
-				ugc.AddKnownShop(shopPos)
+				uga.AddKnownShop(shopPos)
 			}
 		}
 
 		serv.grid[pos] = gc
 		serv.AddAgent(gc)
+		serv.heroes[names[i]] = hero
 	}
 
 	fmt.Println("===INITIAL GRID===:")
@@ -530,6 +539,15 @@ func MakeGameServer(iterations, turns int) *GameServer {
 	}
 
 	return serv
+}
+
+func (serv *GameServer) GetGameAgentWithHero(heroType hero.HeroType) agents.IGameAgent {
+	for _, gc := range serv.GetAgentMap() {
+		if gc.GetHeroType() == heroType {
+			return gc
+		}
+	}
+	return nil
 }
 
 // API Exposure

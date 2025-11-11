@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	NumControllers = 4
+	NumAgents      = 4
 	StartingEnergy = 100
 
 	RegionSize = 4                     // Region is a 4x4 Tile
