@@ -280,6 +280,11 @@ func (uga *UserGameAgent) GetHeroType() hero.HeroType {
 	return uga.hero.GetHeroType()
 }
 
+// SetHero updates the hero assigned to this agent
+func (uga *UserGameAgent) SetHero(newHero hero.IHero) {
+	uga.hero = newHero
+}
+
 // constructor for UserGameAgent
 func GetUserGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], hero_ hero.IHero) *UserGameAgent {
 	return &UserGameAgent{

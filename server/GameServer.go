@@ -66,8 +66,31 @@ func (serv *GameServer) RunTurn(i, j int) {
 }
 
 // just implement GameRunner
-func (serv *GameServer) RunStartOfIteration(int) {
-	fmt.Print("\n====================[ ITERATION BEGINNING ]====================\n")
+func (serv *GameServer) RunStartOfIteration(iterationNum int) {
+	fmt.Printf("\n========[ ITERATION %d BEGINNING ]========\n", iterationNum)
+
+	// Shuffle hero assignements
+	allAgents := serv.GetAgentMap() // Get all agents (fixed thruout the game)
+	heroTypes := []hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
+	rand.Shuffle(len(heroTypes), func(i, j int) {
+		heroTypes[i], heroTypes[j] = heroTypes[j], heroTypes[i]
+	})
+
+	// Reassign shuffled heroes to fixed agents
+	fmt.Println("=== HERO REASSIGNMENTS ===")
+	i := 0
+	for _, agent := range allAgents {
+		if uga, ok := agent.(*agents.UserGameAgent); ok {
+			oldHero := serv.heroes[uga.GetHeroType()]
+			newHero := serv.heroes[heroTypes[i]]
+			uga.SetHero(newHero)
+			fmt.Printf("Agent #%d: %s -> %s\n", i+1, oldHero.GetName(), newHero.GetName())
+			i++
+		}
+	}
+	fmt.Println("=== REASSIGNMENTS COMPLETE ===")
+
+	// Reset heroes
 	for _, hero := range serv.heroes {
 		hero.ResetEnergy()
 		hero.ResetLoot()
@@ -496,9 +519,10 @@ func MakeGameServer(iterations, turns int) *GameServer {
 	if err := serv.InitSocket("127.0.0.1:5001"); err != nil {
 		fmt.Fprintf(os.Stderr, "Socket init failed: %v\n", err)
 	}
-
-	names := [4]hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
-
+	
+	// TODO: move hero position initialiation to RunStartOfIteration
+	// Need to reset hero positions back to centre 4 squares every iter
+	
 	// Determine the four central positions for an even-dimension grid (e.g., 12x12 → (5,5), (5,6), (6,6), (6,5))
 	cx1, cx2 := serv.gridWidth/2-1, serv.gridWidth/2
 	cy1, cy2 := serv.gridHeight/2-1, serv.gridHeight/2
@@ -510,10 +534,15 @@ func MakeGameServer(iterations, turns int) *GameServer {
 	}
 	// Shuffle to assign heroes randomly among the four center tiles
 	rand.Shuffle(len(startPositions), func(i, j int) { startPositions[i], startPositions[j] = startPositions[j], startPositions[i] })
-
+	
+	names := [4]hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
+	
 	for i := 0; i < infra.NumAgents; i++ {
 		pos := startPositions[i]
 
+		// Initialise hero and agent
+		// Agent-hero assignment is redundant here
+		// Hero assignment is done in RunStartOfIteration
 		var hero hero.IHero = hero.GetBaseHero(pos, names[i])
 		var gc agents.IGameAgent = agents.GetUserGameAgent(serv, hero)
 
