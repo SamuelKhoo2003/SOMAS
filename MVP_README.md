@@ -37,6 +37,7 @@ A multi-agent simulation system where 4 heroes navigate through a mall grid, loo
 
 1. **4 Agents**
 
+1. **4 Agents**
    - Individual hero instances with unique names
    - Energy management system
    - Position tracking on grid

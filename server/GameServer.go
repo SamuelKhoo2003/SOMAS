@@ -190,6 +190,12 @@ func (serv *GameServer) SetIntelligentMovementDirections() {
 
 // make all agents move - one hero moves per turn to prevent collisions
 func (serv *GameServer) RunMovementTurn() {
+
+	// Testing messaging
+	fmt.Printf("=== TESTING MESSAGING ===\n")
+	serv.TestMessaging()
+	fmt.Printf("=== MESSAGING COMPLETE ===\n")
+
 	// Get all non-exited heroes
 	var activeHeroes []hero.IHero
 	for _, hero := range serv.heroes {
@@ -384,13 +390,66 @@ func (serv *GameServer) CheckLootShopInteractions() {
 	}
 }
 
-// make all agents message
-func (serv *GameServer) RunMessagingTurn() {
-	// Let agents signal they're ready for communication
-	for _, ga := range serv.GetAgentMap() {
-		ga.DoMessaging()
+func (serv *GameServer) TestMessaging() {
+	agentsMap := serv.GetAgentMap()
+	// Grab any agent (we just need one to invoke DetermineChair)
+	var any agents.IGameAgent
+	for _, ag := range agentsMap {
+		any = ag
+		break
+	}
+	if any == nil {
+		return
 	}
 
+	// 1) Pick a chair and set roles on all agents
+	all := make([]agents.IGameAgent, 0, 4)
+	for _, ag := range serv.GetAgentMap() {
+		all = append(all, ag)
+	}
+
+	chair := any.DetermineChair(all)
+	if chair == nil {
+		return
+	}
+
+	// 2) Each broadcasts sends ranked proposals to the chair
+	for _, ag := range all {
+		props := serv.buildProposalsFor(ag)
+		req := ag.GetRequestRoundStepMessage(props)
+
+		if ag == chair {
+			// broadcast won't deliver to the sender; ensure chair receives its own proposal
+			ag.SendSynchronousMessage(req, chair.GetID())
+		} else {
+			ag.BroadcastSynchronousMessage(req)
+		}
+	}
+}
+
+func (serv *GameServer) buildProposalsFor(ag agents.IGameAgent) []agents.RoundStep {
+	// MVP: propose three directions in a fixed preference order.
+	ht := ag.GetHeroType()
+	candidates := []infra.Direction{infra.North, infra.East, infra.South, infra.West}
+
+	// Shuffle to simulate each agent’s personal ranking
+	rand.Shuffle(len(candidates), func(i, j int) {
+		candidates[i], candidates[j] = candidates[j], candidates[i]
+	})
+
+	steps := make([]agents.RoundStep, 0, 3)
+	for i := 0; i < 3 && i < len(candidates); i++ {
+		steps = append(steps, agents.RoundStep{
+			Action:   infra.NoAction, // MVP: keep action neutral
+			Dir:      candidates[i],
+			HeroType: ht,
+		})
+	}
+	return steps
+}
+
+// make all agents message
+func (serv *GameServer) RunMessagingTurn() {
 	// Server-side coordination: Share information between all agents
 	// This allows agents to work with other agents through server coordination
 	serv.ShareInformationBetweenAgents()

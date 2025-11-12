@@ -10,9 +10,6 @@ type IGameAgent interface {
 	// embed functionality from package
 	agent.IAgent[IGameAgent]
 
-	// perform messaging action
-	DoMessaging()
-
 	SetAction(action infra.Action)
 
 	GetAction() infra.Action
@@ -25,4 +22,19 @@ type IGameAgent interface {
 	DoAction()
 
 	GetHeroType() hero.HeroType
+
+	// determine chair agent for iteration
+	DetermineChair(agents []IGameAgent) IGameAgent
+
+	// set round role
+	SetRoundRole(role string)
+	ResetRoundChairStatus(candidatesCnt int)
+
+	// create messages
+	GetRequestRoundStepMessage(proposedSteps []RoundStep) *RequestRoundStepMessage
+	GetReplyConfirmedRoundStepMessage(confirmedStep RoundStep) *ReplyConfirmedRoundStepMessage
+
+	// message handlers
+	HandleRequestRoundStepMessage(msg *RequestRoundStepMessage)
+	HandleReplyConfirmedRoundStepMessage(msg *ReplyConfirmedRoundStepMessage)
 }

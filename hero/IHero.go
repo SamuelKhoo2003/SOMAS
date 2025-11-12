@@ -38,3 +38,10 @@ const (
 	Troll
 	Orc
 )
+
+var HeroName = map[HeroType]string{
+	Elf:   "Elf",
+	Dwarf: "Dwarf",
+	Troll: "Troll",
+	Orc:   "Orc",
+}
