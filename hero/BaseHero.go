@@ -80,8 +80,8 @@ func (h *BaseHero) DoMovement(movementDir infra.Direction) {
 		h.pos.Y += delta.Y
 
 		// wrap around grid (Pac-Man style)
-		h.pos.X = (h.pos.X + infra.GridWidth) % infra.GridWidth
-		h.pos.Y = (h.pos.Y + infra.GridHeight) % infra.GridHeight
+		h.pos.X = (h.pos.X + infra.GridSize) % infra.GridSize
+		h.pos.Y = (h.pos.Y + infra.GridSize) % infra.GridSize
 
 		h.energy--
 	}

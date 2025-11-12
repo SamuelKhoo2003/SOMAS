@@ -160,28 +160,28 @@ func (uga *UserGameAgent) directionTowards(target *infra.Position) infra.Directi
 	// Handle wrap-around (Pac-Man style) - choose shortest path
 	// Calculate both direct and wrap-around distances, choose shorter
 	dxDirect := abs(dx)
-	dxWrap := abs(dx + infra.GridWidth)
-	if abs(dx-infra.GridWidth) < dxWrap {
-		dxWrap = abs(dx - infra.GridWidth)
+	dxWrap := abs(dx + infra.GridSize)
+	if abs(dx-infra.GridSize) < dxWrap {
+		dxWrap = abs(dx - infra.GridSize)
 	}
 	if dxWrap < dxDirect {
 		if dx > 0 {
-			dx -= infra.GridWidth
+			dx -= infra.GridSize
 		} else {
-			dx += infra.GridWidth
+			dx += infra.GridSize
 		}
 	}
 
 	dyDirect := abs(dy)
-	dyWrap := abs(dy + infra.GridHeight)
-	if abs(dy-infra.GridHeight) < dyWrap {
-		dyWrap = abs(dy - infra.GridHeight)
+	dyWrap := abs(dy + infra.GridSize)
+	if abs(dy-infra.GridSize) < dyWrap {
+		dyWrap = abs(dy - infra.GridSize)
 	}
 	if dyWrap < dyDirect {
 		if dy > 0 {
-			dy -= infra.GridHeight
+			dy -= infra.GridSize
 		} else {
-			dy += infra.GridHeight
+			dy += infra.GridSize
 		}
 	}
 

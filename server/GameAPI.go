@@ -10,11 +10,12 @@ import (
 
 // JSONTile represents a single tile for output
 type JSONTile struct {
-	Type      string `json:"type"`
-	Name      string `json:"name,omitempty"`
-	TileType  string `json:"tileType,omitempty"` // Underlying tile type when hero is present
-	LootValue int    `json:"lootValue,omitempty"`
-	Looted    bool   `json:"looted,omitempty"`
+	Type           string `json:"type"`
+	Name           string `json:"name,omitempty"`
+	UnderlyingType string `json:"underlyingType,omitempty"` // Underlying tile type when hero is present
+	LootValue      int    `json:"lootValue,omitempty"`
+	Looted         bool   `json:"looted,omitempty"`
+	Locked         bool   `json:"locked"`
 }
 
 // HeroStats for output
@@ -47,54 +48,30 @@ func StreamGameIteration(serv *GameServer, iteration, turn int) error {
 		}
 	}
 
-	board := make([][]JSONTile, serv.GridHeight())
-	for y := 0; y < serv.GridHeight(); y++ {
-		row := make([]JSONTile, serv.GridWidth())
-		for x := 0; x < serv.GridWidth(); x++ {
+	board := make([][]JSONTile, infra.GridSize)
+	for y := 0; y < infra.GridSize; y++ {
+		row := make([]JSONTile, infra.GridSize)
+		for x := 0; x < infra.GridSize; x++ {
 			pos := infra.Position{X: x, Y: y}
+			tile := infra.GetTile(serv.mall, pos)
+			locked := !infra.IsRegionUnlockedAtPos(serv.mall, pos)
 
-			// Always get the underlying tile information
-			var tileType string
-			var lootValue int
-			var looted bool
-
-			if !serv.Environment().IsRegionUnlockedAt(pos) {
-				tileType = "locked"
-			} else {
-				tile := serv.Environment().GetTile(pos)
-				switch tile.Type {
-				case infra.ExitTile:
-					tileType = "exit"
-				case infra.SearchTile:
-					tileType = "search"
-				case infra.LootShopTile:
-					looted = serv.Environment().IsShopLooted(pos)
-					lootValue = serv.Environment().GetShopLoot(pos)
-					if looted {
-						tileType = "looted_shop"
-					} else {
-						tileType = "shop"
-					}
-				default:
-					tileType = "empty"
-				}
-			}
-
-			// Check if hero is at this position
 			if hero, ok := gridLookup[pos]; ok {
 				heroChar := []rune(hero.GetName())[0]
 				row[x] = JSONTile{
-					Type:      "hero",
-					Name:      string(heroChar),
-					TileType:  tileType,
-					LootValue: lootValue,
-					Looted:    looted,
+					Type:           "hero",
+					Name:           string(heroChar),
+					UnderlyingType: infra.TileTypeName[tile.Type],
+					LootValue:      tile.LootValue,
+					Looted:         tile.LootValue == 0,
+					Locked:         locked,
 				}
 			} else {
 				row[x] = JSONTile{
-					Type:      tileType,
-					LootValue: lootValue,
-					Looted:    looted,
+					Type:      infra.TileTypeName[tile.Type],
+					LootValue: tile.LootValue,
+					Looted:    tile.LootValue == 0,
+					Locked:    locked,
 				}
 			}
 		}

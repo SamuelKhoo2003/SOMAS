@@ -39,21 +39,24 @@ def load_scaled_image(path, size):
     return pygame.transform.scale(img, size)
 
 # Tile textures
-for name in ["floor", "portal", "shop", "shop_looted", "search", "black"]:
+for name in ["floor", "portal", "shop", "search"]:
     TILE_IMAGES[name] = load_scaled_image(ASSETS_DIR / f"{name}.png", (CELL_SIZE, CELL_SIZE))
 TILE_MAP = {
     "empty": "floor",
     "exit": "portal",
     "shop": "shop",
-    "looted_shop": "shop_looted",
     "search": "search",
-    "locked": "black",
 }
 
 # Hero textures
 for name in ["dwarf", "elf", "troll", "orc"]:
     HERO_IMAGES[name[0].upper()] = load_scaled_image(ASSETS_DIR / f"{name}.png", (CELL_SIZE, CELL_SIZE))
 
+# Create a semi-transparent overlay once
+LOCKED_OVERLAY = pygame.Surface((CELL_SIZE, CELL_SIZE), pygame.SRCALPHA)
+LOCKED_OVERLAY.fill((0, 0, 0, 200))  # RGBA: black with alpha (0-255)
+
+# Easy-access floor image
 floor_image = TILE_IMAGES["floor"]
 
 # ---------------------------
@@ -144,37 +147,52 @@ while running:
     for y, row in enumerate(grid["board"]):
         for x, tile in enumerate(row):
             rect = pygame.Rect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE)
-            screen.blit(floor_image, (x * CELL_SIZE, y * CELL_SIZE))
-            tile_type = tile["type"]
+            pos = (x * CELL_SIZE, y * CELL_SIZE)
 
-            # If there's a hero, first draw the underlying tile, then the hero on top
+            # --- Base floor ---
+            screen.blit(floor_image, pos)
+
+            # --- Tile texture ---
+            tile_type = tile.get("type", "empty")
+            if tile_type != "floor" and tile_type != "hero":
+                texture_key = TILE_MAP.get(tile_type, "floor")
+                img = TILE_IMAGES.get(texture_key)
+                if img:
+                    screen.blit(img, pos)
+
+            # --- Loot value text ---
+            loot_value = tile.get("lootValue", 0)
+            if loot_value > 0:
+                text_surf = font.render(str(loot_value), True, (255, 255, 0))
+                text_rect = text_surf.get_rect(center=rect.center)
+                screen.blit(text_surf, text_rect)
+
+            # --- Hero rendering ---
             if tile_type == "hero":
-                # Draw the underlying tile first
-                underlying_tile_type = tile.get("tileType", "empty")
-                texture_key = TILE_MAP.get(underlying_tile_type, "floor")
-                tile_img = TILE_IMAGES.get(texture_key)
-                if tile_img:
-                    screen.blit(tile_img, (x * CELL_SIZE, y * CELL_SIZE))
-
-                # Then draw the hero on top
+                underlying_type = tile.get("underlyingType", "empty")
+                if underlying_type != "floor":
+                    texture_key = TILE_MAP.get(underlying_type, "floor")
+                    img = TILE_IMAGES.get(texture_key)
+                    if img:
+                        screen.blit(img, pos)
                 hero_char = tile.get("name", "?")
                 hero_img = HERO_IMAGES.get(hero_char.upper())
                 if hero_img:
-                    screen.blit(hero_img, (x * CELL_SIZE, y * CELL_SIZE))
+                    screen.blit(hero_img, pos)
 
-                # Check for hover to show hero stats
+                # Hover for hero stats
                 if rect.collidepoint(mouse):
                     for hero in grid["heroes"]:
                         if hero["name"][0].upper() == hero_char.upper():
                             selected_hero = hero
-            else:
-                # No hero - just draw the tile
-                texture_key = TILE_MAP.get(tile_type, "floor")
-                img = TILE_IMAGES.get(texture_key)
-                if img:
-                    screen.blit(img, (x * CELL_SIZE, y * CELL_SIZE))
 
+            # --- Locked overlay ---
+            if tile.get("locked", False):  # now uses separate field
+                screen.blit(LOCKED_OVERLAY, pos)
+
+            # --- Tile border ---
             pygame.draw.rect(screen, (50, 50, 50), rect, 1)
+
 
     # Arrows
     arrow_w, arrow_h = 40, 40

@@ -26,4 +26,4 @@ Running `game.py` will "play" the GoLang binary, allowing you to scroll iteratio
 
 ### Gameplay
 
-![Gameplay Screenshot](pygame_assets/screenshot/screenshot1.png)
+![Gameplay Screenshot](pygame_assets/screenshot/screenshot2.png)

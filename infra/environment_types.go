@@ -7,39 +7,39 @@ const (
 	NormalTile TileType = iota
 	ExitTile
 	LootShopTile
-	SearchTile //New
+	SearchTile
 )
 
 var TileTypeName = map[TileType]string{
-	NormalTile:   "Normal",
-	ExitTile:     "Exit",
-	LootShopTile: "LootShop",
-	SearchTile:   "SearchTile",
+	NormalTile:   "empty",
+	ExitTile:     "exit",
+	LootShopTile: "shop",
+	SearchTile:   "search",
 }
 
 // Tile represents a tile in the mall grid
 type Tile struct {
-	Type      TileType
-	LootValue int // For LootShopTile: how much loot can be collected here (0 for others)
+	Type       TileType
+	LootValue  int // Loot available (only applicable when LootShopTile Type)
+	Occupied   bool
+	SearchLink *Region
 }
 
-// Metadata for one 4x4 Subgrid inside the 12x12 mall
+// Struct for one region of the mall grid
 type Region struct {
-	GX, GY   int //Region Coordinates in the 3x3 super-grid.
+	Tiles    [RegionSize][RegionSize]*Tile
 	Unlocked bool
 }
 
-//(GX,GY)
-//(0,0) (1,0) (2,0)
-//(0,1) (1,1) (2,1)
-//(0,2) (1,2) (2,2)
+// Concatenation of tile regions to form a single layer mall
+type Mall struct {
+	Regions     [MallSize][MallSize]*Region
+	Exits       []Position
+	Shops       []Position
+	SearchTiles []Position
+}
 
 // Environment represents the game environment
 type Environment struct {
-	Grid        map[Position]Tile
-	Exits       []Position
-	Shops       []Position
-	LootedShops map[Position]bool              // Track which shops have been looted
-	SearchLinks map[Position][2]int            // Store which search tile unlocks which region
-	Regions     [RegionSize][RegionSize]Region // 3x3 grid of regions
+	Layers []*Mall // Multiple layers of Mall to form a 3D environment
 }
