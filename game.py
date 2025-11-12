@@ -122,7 +122,7 @@ def arrow_clicked(rect, mouse_pos):
 current_index = 0
 selected_hero = None
 running = True
-while running and not CI_MODE:
+while running:
     mouse = pygame.mouse.get_pos()
     click = False
 
@@ -208,5 +208,8 @@ while running and not CI_MODE:
 
     pygame.display.flip()
     clock.tick(30)
+
+    if CI_MODE:
+        break
 
 pygame.quit()

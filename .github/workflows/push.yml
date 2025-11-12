@@ -37,6 +37,7 @@ jobs:
   build-python:
     runs-on: ubuntu-latest
     needs: build-go
+    timeout-minutes: 1
 
     steps:
       - name: Checkout repository
