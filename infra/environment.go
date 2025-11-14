@@ -14,9 +14,13 @@ const (
 	MallSize   = 3 // Mall is a 3x3 Region
 	GridSize   = RegionSize * MallSize
 
-	DefaultShopCount   = 8
-	DefaultShopLootMin = 1
-	DefaultShopLootMax = 3
+	DefaultShopCount     = 8
+	DefaultShopLootMin   = 1
+	DefaultShopLootMax   = 3
+	DefaultTimeTileCount = 2  // Number of time tiles to place
+	DefaultTimerRounds   = 50 // Initial number of rounds before timer expires
+	TimeTileBonusMin     = 5  // Minimum number of rounds added when using a time tile
+	TimeTileBonusMax     = 10 // Maximum number of rounds added when using a time tile
 
 	DefaultWarpPairCount = 2
 )
@@ -87,6 +91,7 @@ func NewMall() *Mall {
 	m.Exits = SetMallExits(m)
 	m.SearchTiles = GenerateSearchTiles(m, rng)
 	m.Shops = GenerateShops(m, rng)
+	m.TimeTiles = GenerateTimeTiles(m, rng)
 	m.WarpTiles = GenerateWarpPairs(m, rng)
 
 	return m
@@ -389,4 +394,29 @@ func AllShopsLooted(m *Mall) bool {
 		}
 	}
 	return true
+}
+
+func GenerateTimeTiles(m *Mall, rng *rand.Rand) []Position {
+	placed := 0
+	locations := []Position{}
+
+	for placed < DefaultTimeTileCount {
+		pos := Position{
+			X: rng.Intn(GridSize),
+			Y: rng.Intn(GridSize),
+		}
+
+		tile := GetTile(m, pos)
+		if tile == nil || tile.Type != NormalTile {
+			continue
+		}
+
+		// LootValue stores the number of rounds this time tile will add (random between min and max)
+		// A value of 0 means the tile has been used
+		timeBonus := rng.Intn(TimeTileBonusMax-TimeTileBonusMin+1) + TimeTileBonusMin
+		*tile = *NewTile(TimeTile, timeBonus)
+		locations = append(locations, pos)
+		placed++
+	}
+	return locations
 }

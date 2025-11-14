@@ -27,12 +27,14 @@ type HeroStats struct {
 
 // GameIteration represents a single frame/output
 type GameIteration struct {
-	Iteration int          `json:"iteration"`
+	Iteration      int          `json:"iteration"`
 	Game      int          `json:"game"`
 	Round     int          `json:"round"`
-	Turn      int          `json:"turn"` // backwards compatibility with the viewer
-	Board     [][]JSONTile `json:"board"`
-	Heroes    []HeroStats  `json:"heroes"`
+	Turn           int          `json:"turn"` // backwards compatibility with the viewer
+	Board          [][]JSONTile `json:"board"`
+	Heroes         []HeroStats  `json:"heroes"`
+	TurnsRemaining int          `json:"turnsRemaining"`
+	TimerActive    bool         `json:"timerActive"`
 }
 
 // StreamGameIteration outputs the current game state as JSON
@@ -91,12 +93,14 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 	}
 
 	GameIteration := GameIteration{
-		Iteration: iteration,
-		Game:      game,
-		Round:     round,
-		Turn:      round,
-		Board:     board,
-		Heroes:    heroes,
+		Iteration:      iteration,
+		Game:           game,
+		Round:          round,
+		Turn:           round,
+		Board:          board,
+		Heroes:         heroes,
+		TurnsRemaining: serv.roundsRemaining,
+		TimerActive:    serv.timerActive,
 	}
 
 	output, err := json.Marshal(GameIteration)

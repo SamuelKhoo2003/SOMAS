@@ -8,6 +8,7 @@ const (
 	ExitTile
 	LootShopTile
 	SearchTile
+	TimeTile
 	WarpTile
 )
 
@@ -16,6 +17,7 @@ var TileTypeName = map[TileType]string{
 	ExitTile:     "exit",
 	LootShopTile: "shop",
 	SearchTile:   "search",
+	TimeTile:     "time",
 	WarpTile:     "warp",
 }
 
@@ -40,6 +42,7 @@ type Mall struct {
 	Exits       []Position
 	Shops       []Position
 	SearchTiles []Position
+	TimeTiles   []Position
 	WarpTiles   []Position
 }
 

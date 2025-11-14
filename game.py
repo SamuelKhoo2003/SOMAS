@@ -39,13 +39,14 @@ def load_scaled_image(path, size):
     return pygame.transform.scale(img, size)
 
 # Tile textures
-for name in ["floor", "portal", "shop", "search", "warp"]:
+for name in ["floor", "portal", "shop", "search", "time", "warp"]:
     TILE_IMAGES[name] = load_scaled_image(ASSETS_DIR / f"{name}.png", (CELL_SIZE, CELL_SIZE))
 TILE_MAP = {
     "empty": "floor",
     "exit": "portal",
     "shop": "shop",
     "search": "search",
+    "time": "time",
     "warp": "warp",
 }
 
@@ -161,10 +162,16 @@ while running:
                 if img:
                     screen.blit(img, pos)
 
-            # --- Loot value text ---
+            # --- Loot value text (for shops and time tiles) ---
             loot_value = tile.get("lootValue", 0)
+            tile_type = tile.get("type", "empty")
             if loot_value > 0:
-                text_surf = font.render(str(loot_value), True, (255, 255, 0))
+                # Different colors for different tile types
+                if tile_type == "time":
+                    text_color = (0, 255, 255)  # Cyan for time tiles
+                else:
+                    text_color = (255, 255, 0)  # Yellow for shop tiles
+                text_surf = font.render(str(loot_value), True, text_color)
                 text_rect = text_surf.get_rect(center=rect.center)
                 screen.blit(text_surf, text_rect)
 
@@ -222,8 +229,18 @@ while running:
         rendered = sidebar_font.render(text, True, (255, 255, 255))
         screen.blit(rendered, (sidebar_x, sidebar_y + idx * SIDEBAR_PADDING))
 
+    # Timer display (after the sidebar lines)
+    timer_active = grid.get('timerActive', False)
+    turns_remaining = grid.get('turnsRemaining', '?')
+    current_y = sidebar_y + len(sidebar_lines) * SIDEBAR_PADDING
+    if timer_active:
+        timer_color = (255, 69, 0) if turns_remaining != '?' and turns_remaining < 10 else (255, 255, 255)
+        timer_text = sidebar_font.render(f"Time Left: {turns_remaining}", True, timer_color)
+        screen.blit(timer_text, (sidebar_x, current_y))
+        current_y += SIDEBAR_PADDING
+
     if selected_hero:
-        stats_y = sidebar_y + (len(sidebar_lines) + 1) * SIDEBAR_PADDING
+        stats_y = current_y + SIDEBAR_PADDING
         for key in ["name", "energy", "loot"]:
             if key in selected_hero:
                 text = sidebar_font.render(f"{key.title()}: {selected_hero[key]}", True, (255, 255, 255))

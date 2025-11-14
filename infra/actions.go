@@ -7,6 +7,7 @@ const (
 	UseEscalator
 	Warp
 	ActivateTimer
+	AddTime
 	NoAction
 )
 
@@ -15,6 +16,7 @@ var ActionCost = map[Action]int{
 	UseEscalator:  2,
 	Warp:          3,
 	ActivateTimer: 2,
+	AddTime:       1,
 	NoAction:      0,
 }
 
@@ -23,5 +25,6 @@ var ActionName = map[Action]string{
 	UseEscalator:  "Use Escalator",
 	Warp:          "Warp \t",
 	ActivateTimer: "Activate Timer",
+	AddTime:       "Add Time",
 	NoAction:      "No Action",
 }

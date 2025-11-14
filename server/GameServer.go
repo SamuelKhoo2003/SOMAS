@@ -24,6 +24,8 @@ type GameServer struct {
 	startPositions []infra.Position
 	conn           net.Conn
 	heroes         map[hero.HeroType]hero.IHero
+	roundsRemaining int  // Timer: number of rounds remaining
+	timerActive     bool // Timer: whether the timer is active
 }
 
 // RunTurn now represents a full game inside an iteration.
@@ -51,9 +53,22 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 			break
 		}
 
+		if serv.timerActive && serv.roundsRemaining <= 0 {
+			fmt.Println("\n=== GAME OVER: Time has run out! Heroes failed to escape in time. ===")
+			break
+		}
+
 		fmt.Printf("\n--------------------[ ITERATION %d, GAME %d, ROUND %d ]--------------------\n", iterationIdx, gameIdx, round+1)
+		if serv.timerActive {
+			fmt.Printf("Rounds remaining: %d\n", serv.roundsRemaining)
+		}
 		serv.runRound()
 		round++
+
+		// Decrement timer after the round completes
+		if serv.timerActive {
+			serv.roundsRemaining--
+		}
 
 		if err := StreamGameIteration(serv, iterationIdx, gameIdx, round); err != nil {
 			fmt.Fprintf(os.Stderr, "failed to stream game state: %v\n", err)
@@ -70,6 +85,10 @@ func (serv *GameServer) prepareNewGame(iterationIdx, gameIdx int) {
 	fmt.Printf("Preparing game %d for iteration %d...\n", gameIdx, iterationIdx)
 	serv.regenerateMall()
 	serv.resetHeroesForNewGame()
+	// Initialize timer for the new game
+	serv.roundsRemaining = infra.DefaultTimerRounds
+	serv.timerActive = true
+	fmt.Printf("Timer initialized: %d rounds remaining\n", serv.roundsRemaining)
 }
 
 func (serv *GameServer) runRound() {
@@ -140,7 +159,7 @@ func (serv *GameServer) RunEndOfIteration(int) {
 // output current grid of agents
 func (serv *GameServer) PrintGrid() {
 	fmt.Println("Legend: Hero on tile shown as [HeroTile], e.g., [dS]=dero on Shop, [e?]=edrick on Search")
-	fmt.Println("        [d/e/t/o]=hero, [X]=exit, [?]=search, [W]=warp, [S]=shop(unlooted), [$]=shop(looted), [.]=normal")
+	fmt.Println("        [d/e/t/o]=hero, [X]=exit, [?]=search, [W]=warp, [S]=shop(unlooted), [$]=shop(looted), [T]=time(unused), [t]=time(used), [.]=normal")
 	fmt.Println("Current Grid State:")
 
 	// Build a quick lookup from reported positions
@@ -170,6 +189,12 @@ func (serv *GameServer) PrintGrid() {
 					tileChar = '$'
 				} else {
 					tileChar = 'S'
+				}
+			case infra.TimeTile:
+				if tile.LootValue > 0 {
+					tileChar = 'T' // Unused time tile
+				} else {
+					tileChar = 't' // Used time tile
 				}
 			default:
 				tileChar = '.'
@@ -334,6 +359,20 @@ func (serv *GameServer) AssignSearchActions() {
 		tile := infra.GetTile(serv.mall, pos)
 		if serv.ShouldSearch(pos) {
 			ga.SetAction(infra.ExploreMall)
+		} else if tile.Type == infra.TimeTile { // Standing on a time tile
+			// Check if the tile is still available (not used) and hero has enough energy
+			cost := infra.ActionCost[infra.AddTime]
+			if tile.LootValue > 0 && hero.GetEnergy() >= cost {
+				fmt.Printf("[%s] queued ADD TIME at (%d,%d)\n", hero.GetName(), pos.X, pos.Y)
+				ga.SetAction(infra.AddTime)
+			} else if tile.LootValue == 0 {
+				fmt.Printf("[%s] is on time tile at (%d,%d), but it has already been used\n", hero.GetName(), pos.X, pos.Y)
+				ga.SetAction(infra.NoAction)
+			} else {
+				fmt.Printf("[%s] is on time tile at (%d,%d), but doesn't have enough energy (need %d, have %d)\n",
+					hero.GetName(), pos.X, pos.Y, cost, hero.GetEnergy())
+				ga.SetAction(infra.NoAction)
+			}
 		} else if tile.Type == infra.WarpTile { // Standing on a warp tile
 			if dst, ok := infra.GetWarpDestination(serv.mall, pos); ok {
 				// Safety checks: unlocked dest, not occupied, energy for cost
@@ -364,7 +403,7 @@ func (serv *GameServer) AssignSearchActions() {
 	}
 }
 
-// RunActionTurn executes queued actions (currently search) at the beginning of each turn.
+// RunActionTurn executes queued actions (currently search and add time) at the beginning of each turn.
 func (serv *GameServer) RunActionTurn() {
 	for _, ga := range serv.GetAgentMap() {
 		hero := serv.heroes[ga.GetHeroType()]
@@ -391,6 +430,32 @@ func (serv *GameServer) RunActionTurn() {
 			} else {
 				fmt.Printf("[%s] searched at (%d,%d) but the region was already unlocked.\n",
 					hero.GetName(), pos.X, pos.Y)
+			}
+			ga.SetAction(infra.NoAction)
+		case infra.AddTime:
+			pos := hero.GetPos()
+			tile := infra.GetTile(serv.mall, pos)
+
+			if tile.Type != infra.TimeTile {
+				fmt.Printf("[%s] attempted to add time at (%d,%d), but this is not a time tile!\n",
+					hero.GetName(), pos.X, pos.Y)
+			} else if tile.LootValue == 0 {
+				fmt.Printf("[%s] attempted to use time tile at (%d,%d), but it has already been used!\n",
+					hero.GetName(), pos.X, pos.Y)
+			} else {
+				// Check if hero has enough energy for the action
+				cost := infra.ActionCost[infra.AddTime]
+				if hero.GetEnergy() >= cost {
+					timeBonus := tile.LootValue // Get the bonus from the tile itself
+					hero.AddEnergy(-cost)       // Deduct energy cost
+					serv.roundsRemaining += timeBonus
+					tile.LootValue = 0 // Mark tile as used
+					fmt.Printf("[%s] used time tile at (%d,%d) and added %d rounds! Rounds remaining: %d\n",
+						hero.GetName(), pos.X, pos.Y, timeBonus, serv.roundsRemaining)
+				} else {
+					fmt.Printf("[%s] attempted to use time tile at (%d,%d), but doesn't have enough energy (need %d, have %d)!\n",
+						hero.GetName(), pos.X, pos.Y, cost, hero.GetEnergy())
+				}
 			}
 			ga.SetAction(infra.NoAction)
 		default:
