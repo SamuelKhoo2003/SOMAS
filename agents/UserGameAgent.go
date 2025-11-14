@@ -299,3 +299,31 @@ func GetUserGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], hero_ her
 		TargetShop:       nil,
 	}
 }
+
+// ResetPerGameMemory clears round-specific targets and looted shop assumptions between games.
+func (uga *UserGameAgent) ResetPerGameMemory() {
+	uga.TargetExit = nil
+	uga.TargetShop = nil
+	if uga.LootedShopMemory != nil {
+		for pos := range uga.LootedShopMemory {
+			uga.LootedShopMemory[pos] = false
+		}
+	}
+}
+
+// ResetKnowledge replaces the agent's view of exits and shops to match a freshly generated mall layout.
+func (uga *UserGameAgent) ResetKnowledge(exits, shops []infra.Position) {
+	uga.KnownExits = append([]infra.Position(nil), exits...)
+	uga.KnownShops = append([]infra.Position(nil), shops...)
+
+	if uga.LootedShopMemory == nil {
+		uga.LootedShopMemory = make(map[infra.Position]bool, len(shops))
+	} else {
+		for pos := range uga.LootedShopMemory {
+			delete(uga.LootedShopMemory, pos)
+		}
+	}
+	for _, shop := range shops {
+		uga.LootedShopMemory[shop] = false
+	}
+}

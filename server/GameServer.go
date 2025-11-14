@@ -19,30 +19,68 @@ type GameServer struct {
 	// ...and tell BaseServer we're using IGameAgent
 	*server.BaseServer[agents.IGameAgent]
 
-	env    *infra.Environment
-	mall   *infra.Mall
-	conn   net.Conn
-	heroes map[hero.HeroType]hero.IHero
+	env            *infra.Environment
+	mall           *infra.Mall
+	startPositions []infra.Position
+	conn           net.Conn
+	heroes         map[hero.HeroType]hero.IHero
 }
 
-// RunTurn implementation - Move, show grid, and then Message
-func (serv *GameServer) RunTurn(i, j int) {
-	fmt.Printf("\n====================[ ITERATION %d, TURN %d ]====================\n", i, j)
+// RunTurn now represents a full game inside an iteration.
+// Each call executes as many rounds as needed until all heroes escape or someone runs out of energy.
+func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
+	fmt.Printf("\n====================[ ITERATION %d, GAME %d START ]====================\n", iterationIdx, gameIdx)
 
-	// Check if any hero has run out of energy - skip iteration if so
-	if serv.ShouldSkipIteration() {
-		fmt.Println("=== SKIPPING ITERATION: A hero has run out of energy ===")
-		return
+	serv.prepareNewGame(iterationIdx, gameIdx)
+
+	round := 0
+	if err := StreamGameIteration(serv, iterationIdx, gameIdx, round); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to stream initial game state: %v\n", err)
 	}
 
-	// Execute any pending actions from the previous turn (e.g. search tiles)
+	gameWon := false
+	for {
+		if serv.CheckWinCondition() {
+			gameWon = true
+			fmt.Println("\n=== VICTORY! All heroes have escaped the mall! ===")
+			break
+		}
+
+		if serv.HasHeroOutOfEnergy() {
+			fmt.Println("\n=== GAME OVER: A hero has run out of energy. Ending game. ===")
+			break
+		}
+
+		fmt.Printf("\n--------------------[ ITERATION %d, GAME %d, ROUND %d ]--------------------\n", iterationIdx, gameIdx, round+1)
+		serv.runRound()
+		round++
+
+		if err := StreamGameIteration(serv, iterationIdx, gameIdx, round); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to stream game state: %v\n", err)
+		}
+	}
+
+	fmt.Printf("\n====================[ GAME %d COMPLETE AFTER %d ROUNDS ]====================\n", gameIdx, round)
+	if gameWon {
+		fmt.Println("Loot distribution can occur now based on agreed rules.")
+	}
+}
+
+func (serv *GameServer) prepareNewGame(iterationIdx, gameIdx int) {
+	fmt.Printf("Preparing game %d for iteration %d...\n", gameIdx, iterationIdx)
+	serv.regenerateMall()
+	serv.resetHeroesForNewGame()
+}
+
+func (serv *GameServer) runRound() {
+	// Execute any pending actions from the previous round (e.g. search tiles)
 	serv.RunActionTurn()
 
 	// Use intelligent movement strategy (heroes prioritise unlooted shops, then exits)
 	serv.SetIntelligentMovementDirections()
 	serv.RunMovementTurn()
 
-	// After movement, determine whether anyone should queue a search action for next turn
+	// After movement, determine whether anyone should queue a search action for next round
 	serv.AssignSearchActions()
 
 	// Check for loot shop interactions
@@ -53,15 +91,6 @@ func (serv *GameServer) RunTurn(i, j int) {
 
 	fmt.Println("===GRID===:")
 	serv.PrintGrid()
-
-	// Check win condition
-	if serv.CheckWinCondition() {
-		fmt.Println("\n=== VICTORY! All heroes have looted the mall and exited! ===")
-		// Note: The game will continue until all iterations complete
-		// In a full implementation, you might want to stop early
-	}
-
-	StreamGameIteration(serv, i, j)
 }
 
 // just implement GameRunner
@@ -494,8 +523,8 @@ func (serv *GameServer) ShareInformationBetweenAgents() {
 	}
 }
 
-// Check if iteration should be skipped (any hero has 0 energy)
-func (serv *GameServer) ShouldSkipIteration() bool {
+// Check if any hero has run out of energy (game-ending condition)
+func (serv *GameServer) HasHeroOutOfEnergy() bool {
 	for _, hero := range serv.heroes {
 		if !hero.HasExited() && hero.GetEnergy() == 0 {
 			return true
@@ -504,16 +533,19 @@ func (serv *GameServer) ShouldSkipIteration() bool {
 	return false
 }
 
-// Check win condition: all heroes have exited AND all shops have been looted
+// Check win condition: all heroes have exited
 func (serv *GameServer) CheckWinCondition() bool {
-	// Check if all heroes have exited
 	for _, hero := range serv.heroes {
 		if !hero.HasExited() {
 			return false
 		}
 	}
-	// Check if all shops have been looted
-	return infra.AllShopsLooted(serv.mall)
+	return true
+}
+
+func (serv *GameServer) regenerateMall() {
+	serv.env = infra.CreateEnvironment()
+	serv.mall = serv.env.Layers[0]
 }
 
 // Socket
@@ -545,15 +577,16 @@ func (serv *GameServer) Start() {
 }
 
 // constructor for GameServer
-func MakeGameServer(iterations, turns int) *GameServer {
+func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
 	// embed BaseServer: maxTimeout = 10ms, maxThreads = 100
 	serv := &GameServer{
-		BaseServer: server.CreateBaseServer[agents.IGameAgent](iterations, turns, 10*time.Millisecond, 100),
+		BaseServer: server.CreateBaseServer[agents.IGameAgent](iterations, gamesPerIteration, 10*time.Millisecond, 100), // treat BaseServer turns as games-per-iteration
 		env:        infra.CreateEnvironment(),
 		heroes:     make(map[hero.HeroType]hero.IHero),
 	}
 
 	serv.mall = serv.env.Layers[0]
+	serv.startPositions = computeCentralStartPositions()
 
 	// set GameRunner to bind RunTurn to BaseServer
 	serv.SetGameRunner(serv)
@@ -563,21 +596,10 @@ func MakeGameServer(iterations, turns int) *GameServer {
 		fmt.Fprintf(os.Stderr, "Socket init failed: %v\n", err)
 	}
 
-	// TODO: move hero position initialiation to RunStartOfIteration
-	// Need to reset hero positions back to centre 4 squares every iter
-
-	// Determine the four central positions for an even-dimension grid (e.g., 12x12 → (5,5), (5,6), (6,6), (6,5))
-	cx1, cx2 := infra.GridSize/2-1, infra.GridSize/2
-	cy1, cy2 := infra.GridSize/2-1, infra.GridSize/2
-	startPositions := []infra.Position{
-		{X: cx1, Y: cy1},
-		{X: cx1, Y: cy2},
-		{X: cx2, Y: cy2},
-		{X: cx2, Y: cy1},
-	}
+	startPositions := make([]infra.Position, len(serv.startPositions))
+	copy(startPositions, serv.startPositions)
 	// Shuffle to assign heroes randomly among the four center tiles
 	rand.Shuffle(len(startPositions), func(i, j int) { startPositions[i], startPositions[j] = startPositions[j], startPositions[i] })
-
 	names := [4]hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
 
 	for i := 0; i < infra.NumAgents; i++ {
@@ -607,10 +629,6 @@ func MakeGameServer(iterations, turns int) *GameServer {
 	fmt.Println("===INITIAL GRID===:")
 	serv.PrintGrid()
 
-	if err := StreamGameIteration(serv, -1, -1); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to stream initial state: %v\n", err)
-	}
-
 	return serv
 }
 
@@ -626,4 +644,50 @@ func (serv *GameServer) GetGameAgentWithHero(heroType hero.HeroType) agents.IGam
 func (serv *GameServer) IsShopLooted(pos infra.Position) bool {
 	tile := infra.GetTile(serv.mall, pos)
 	return tile.LootValue == 0
+}
+
+func (serv *GameServer) resetHeroesForNewGame() {
+	if len(serv.startPositions) == 0 {
+		serv.startPositions = computeCentralStartPositions()
+	}
+
+	shuffled := make([]infra.Position, len(serv.startPositions))
+	copy(shuffled, serv.startPositions)
+	rand.Shuffle(len(shuffled), func(i, j int) {
+		shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
+	})
+
+	heroOrder := []hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
+	posIdx := 0
+	for _, heroType := range heroOrder {
+		h := serv.heroes[heroType]
+		if h == nil {
+			continue
+		}
+		h.SetPos(shuffled[posIdx%len(shuffled)])
+		h.ResetEnergy()
+		h.ResetLoot()
+		h.SetExited(false)
+		posIdx++
+	}
+
+	for _, agent := range serv.GetAgentMap() {
+		agent.SetAction(infra.NoAction)
+		agent.SetMovementDir(infra.NoDirection)
+		if uga, ok := agent.(*agents.UserGameAgent); ok {
+			uga.ResetPerGameMemory()
+			uga.ResetKnowledge(serv.mall.Exits, serv.mall.Shops)
+		}
+	}
+}
+
+func computeCentralStartPositions() []infra.Position {
+	cx1, cx2 := infra.GridSize/2-1, infra.GridSize/2
+	cy1, cy2 := infra.GridSize/2-1, infra.GridSize/2
+	return []infra.Position{
+		{X: cx1, Y: cy1},
+		{X: cx1, Y: cy2},
+		{X: cx2, Y: cy2},
+		{X: cx2, Y: cy1},
+	}
 }

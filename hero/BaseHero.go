@@ -16,6 +16,10 @@ func (h *BaseHero) GetPos() infra.Position {
 	return h.pos
 }
 
+func (h *BaseHero) SetPos(pos infra.Position) {
+	h.pos = pos
+}
+
 func (h *BaseHero) GetHeroType() HeroType {
 	return h.name
 }

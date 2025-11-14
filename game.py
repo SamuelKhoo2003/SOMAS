@@ -211,13 +211,18 @@ while running:
     # Sidebar
     sidebar_x = SCREEN_SIZE + SIDEBAR_PADDING
     sidebar_y = SIDEBAR_PADDING
-    iteration_text = sidebar_font.render(f"Iteration: {grid.get('iteration', '?')}", True, (255, 255, 255))
-    turn_text = sidebar_font.render(f"Turn: {grid.get('turn', '?')}", True, (255, 255, 255))
-    screen.blit(iteration_text, (sidebar_x, sidebar_y))
-    screen.blit(turn_text, (sidebar_x, sidebar_y + SIDEBAR_PADDING))
+    round_value = grid.get("round", grid.get("turn", "?"))
+    sidebar_lines = [
+        f"Iteration: {grid.get('iteration', '?')}",
+        f"Game: {grid.get('game', '?')}",
+        f"Round: {round_value}",
+    ]
+    for idx, text in enumerate(sidebar_lines):
+        rendered = sidebar_font.render(text, True, (255, 255, 255))
+        screen.blit(rendered, (sidebar_x, sidebar_y + idx * SIDEBAR_PADDING))
 
     if selected_hero:
-        stats_y = sidebar_y + 3 * SIDEBAR_PADDING
+        stats_y = sidebar_y + (len(sidebar_lines) + 1) * SIDEBAR_PADDING
         for key in ["name", "energy", "loot"]:
             if key in selected_hero:
                 text = sidebar_font.render(f"{key.title()}: {selected_hero[key]}", True, (255, 255, 255))

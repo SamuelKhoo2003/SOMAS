@@ -18,7 +18,7 @@ const (
 	DefaultShopLootMax = 3
 )
 
-// CreateRegionedEnvironment builds a `RegionSize`x`RegionSize` mall partitioned into `MallSize`x`MallSize` regions.
+// CreateEnvironment builds a `RegionSize`x`RegionSize` mall partitioned into `MallSize`x`MallSize` regions.
 // Only the center-most region starts unlocked. Search tiles unlock other regions.
 // numShops controls how many loot shops to place, each receiving a random loot value in [lootMin, lootMax].
 func CreateEnvironment() *Environment {

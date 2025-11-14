@@ -28,13 +28,15 @@ type HeroStats struct {
 // GameIteration represents a single frame/output
 type GameIteration struct {
 	Iteration int          `json:"iteration"`
-	Turn      int          `json:"turn"`
+	Game      int          `json:"game"`
+	Round     int          `json:"round"`
+	Turn      int          `json:"turn"` // backwards compatibility with the viewer
 	Board     [][]JSONTile `json:"board"`
 	Heroes    []HeroStats  `json:"heroes"`
 }
 
 // StreamGameIteration outputs the current game state as JSON
-func StreamGameIteration(serv *GameServer, iteration, turn int) error {
+func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 	// Check socket
 	if serv.conn == nil {
 		return fmt.Errorf("no active socket connection")
@@ -90,7 +92,9 @@ func StreamGameIteration(serv *GameServer, iteration, turn int) error {
 
 	GameIteration := GameIteration{
 		Iteration: iteration,
-		Turn:      turn,
+		Game:      game,
+		Round:     round,
+		Turn:      round,
 		Board:     board,
 		Heroes:    heroes,
 	}

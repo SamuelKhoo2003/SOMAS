@@ -10,6 +10,7 @@ type IHero interface {
 	GetHeroType() HeroType
 
 	GetPos() infra.Position
+	SetPos(pos infra.Position)
 
 	DoMovement(movementDir infra.Direction)
 
