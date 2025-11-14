@@ -1,6 +1,7 @@
 package infra
 
 import (
+	"fmt"
 	"math/rand"
 	"time"
 )
@@ -16,6 +17,8 @@ const (
 	DefaultShopCount   = 8
 	DefaultShopLootMin = 1
 	DefaultShopLootMax = 3
+
+	DefaultWarpPairCount = 2
 )
 
 // CreateEnvironment builds a `RegionSize`x`RegionSize` mall partitioned into `MallSize`x`MallSize` regions.
@@ -34,6 +37,7 @@ func NewTile(tileType TileType, lootValue int) *Tile {
 		LootValue:  lootValue,
 		Occupied:   false,
 		SearchLink: nil,
+		WarpLink:   nil,
 	}
 }
 
@@ -43,6 +47,17 @@ func NewSearchTile(target *Region) *Tile {
 		LootValue:  0,
 		Occupied:   false,
 		SearchLink: target,
+		WarpLink:   nil,
+	}
+}
+
+func NewWarpTile(destTile *Tile) *Tile {
+	return &Tile{
+		Type:       WarpTile,
+		LootValue:  0,
+		Occupied:   false,
+		SearchLink: nil,
+		WarpLink:   destTile,
 	}
 }
 
@@ -72,6 +87,7 @@ func NewMall() *Mall {
 	m.Exits = SetMallExits(m)
 	m.SearchTiles = GenerateSearchTiles(m, rng)
 	m.Shops = GenerateShops(m, rng)
+	m.WarpTiles = GenerateWarpPairs(m, rng)
 
 	return m
 }
@@ -86,6 +102,24 @@ func GetTile(m *Mall, pos Position) *Tile {
 		Y: pos.Y % RegionSize,
 	}
 	return region.Tiles[tilePos.X][tilePos.Y]
+}
+
+func GetTilePos(m *Mall, target *Tile) Position {
+	for x := range GridSize {
+		for y := range GridSize {
+			pos := Position{
+				X: x,
+				Y: y,
+			}
+			region := GetRegionAtPos(m, pos)
+			tile := region.Tiles[pos.X%RegionSize][pos.Y%RegionSize]
+			if tile == target {
+				return pos
+			}
+		}
+	}
+	fmt.Println("ERROR: Target tile has no position in mall. Terminate binary...")
+	return Position{X: -1, Y: -1}
 }
 
 func GetRegionAtPos(m *Mall, pos Position) *Region {
@@ -285,6 +319,45 @@ func GenerateShops(m *Mall, rng *rand.Rand) []Position {
 		placed++
 	}
 	return locations
+}
+
+func GenerateWarpPairs(m *Mall, rng *rand.Rand) []Position {
+	placed := 0
+	locations := []Position{}
+
+	for placed < DefaultWarpPairCount {
+		pos1 := Position{
+			X: rng.Intn(GridSize),
+			Y: rng.Intn(GridSize),
+		}
+		pos2 := Position{
+			X: rng.Intn(GridSize),
+			Y: rng.Intn(GridSize),
+		}
+
+		tile1 := GetTile(m, pos1)
+		tile2 := GetTile(m, pos2)
+		if tile1 == tile2 || tile1 == nil || tile1.Type != NormalTile || tile2 == nil || tile2.Type != NormalTile {
+			continue
+		}
+
+		*tile1 = *NewWarpTile(tile2)
+		*tile2 = *NewWarpTile(tile1)
+		locations = append(locations, pos1)
+		locations = append(locations, pos2)
+		placed++
+	}
+	return locations
+}
+
+func GetWarpDestination(m *Mall, pos Position) (Position, bool) {
+	tile := GetTile(m, pos)
+	if tile.Type != WarpTile {
+		return pos, false
+	}
+	dstTile := tile.WarpLink
+	dstPos := GetTilePos(m, dstTile)
+	return dstPos, false
 }
 
 func RegionToGridPos(regionIdx Position, locals []Position) []Position {

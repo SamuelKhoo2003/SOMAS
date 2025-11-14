@@ -31,6 +31,8 @@ type IHero interface {
 	GetLootAmount() int
 
 	ResetLoot()
+
+	TeleportTo(pos infra.Position)
 }
 
 const (

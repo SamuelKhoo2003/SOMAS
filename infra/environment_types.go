@@ -8,6 +8,7 @@ const (
 	ExitTile
 	LootShopTile
 	SearchTile
+	WarpTile
 )
 
 var TileTypeName = map[TileType]string{
@@ -15,6 +16,7 @@ var TileTypeName = map[TileType]string{
 	ExitTile:     "exit",
 	LootShopTile: "shop",
 	SearchTile:   "search",
+	WarpTile:     "warp",
 }
 
 // Tile represents a tile in the mall grid
@@ -23,6 +25,7 @@ type Tile struct {
 	LootValue  int // Loot available (only applicable when LootShopTile Type)
 	Occupied   bool
 	SearchLink *Region
+	WarpLink   *Tile
 }
 
 // Struct for one region of the mall grid
@@ -37,6 +40,7 @@ type Mall struct {
 	Exits       []Position
 	Shops       []Position
 	SearchTiles []Position
+	WarpTiles   []Position
 }
 
 // Environment represents the game environment

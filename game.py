@@ -39,13 +39,14 @@ def load_scaled_image(path, size):
     return pygame.transform.scale(img, size)
 
 # Tile textures
-for name in ["floor", "portal", "shop", "search"]:
+for name in ["floor", "portal", "shop", "search", "warp"]:
     TILE_IMAGES[name] = load_scaled_image(ASSETS_DIR / f"{name}.png", (CELL_SIZE, CELL_SIZE))
 TILE_MAP = {
     "empty": "floor",
     "exit": "portal",
     "shop": "shop",
     "search": "search",
+    "warp": "warp",
 }
 
 # Hero textures

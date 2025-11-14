@@ -115,3 +115,11 @@ func GetBaseHero(pos_ infra.Position, name_ HeroType) *BaseHero {
 		hasExitedFlag: false,
 	}
 }
+
+// TeleportTo instantly moves the hero to pos (no wrap, no energy change).
+func (h *BaseHero) TeleportTo(pos infra.Position) {
+	if h.HasExited() {
+		return
+	}
+	h.pos = pos
+}

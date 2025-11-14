@@ -140,7 +140,7 @@ func (serv *GameServer) RunEndOfIteration(int) {
 // output current grid of agents
 func (serv *GameServer) PrintGrid() {
 	fmt.Println("Legend: Hero on tile shown as [HeroTile], e.g., [dS]=dero on Shop, [e?]=edrick on Search")
-	fmt.Println("        [d/e/t/o]=hero, [X]=exit, [?]=search, [S]=shop(unlooted), [$]=shop(looted), [.]=normal")
+	fmt.Println("        [d/e/t/o]=hero, [X]=exit, [?]=search, [W]=warp, [S]=shop(unlooted), [$]=shop(looted), [.]=normal")
 	fmt.Println("Current Grid State:")
 
 	// Build a quick lookup from reported positions
@@ -163,6 +163,8 @@ func (serv *GameServer) PrintGrid() {
 				tileChar = 'X'
 			case infra.SearchTile:
 				tileChar = '?'
+			case infra.WarpTile:
+				tileChar = 'W'
 			case infra.LootShopTile:
 				if serv.IsShopLooted(pos) {
 					tileChar = '$'
@@ -329,8 +331,33 @@ func (serv *GameServer) AssignSearchActions() {
 			continue
 		}
 		pos := hero.GetPos()
+		tile := infra.GetTile(serv.mall, pos)
 		if serv.ShouldSearch(pos) {
 			ga.SetAction(infra.ExploreMall)
+		} else if tile.Type == infra.WarpTile { // Standing on a warp tile
+			if dst, ok := infra.GetWarpDestination(serv.mall, pos); ok {
+				// Safety checks: unlocked dest, not occupied, energy for cost
+				cost := infra.ActionCost[infra.Warp]
+				if infra.IsRegionUnlockedAtPos(serv.mall, dst) &&
+					!serv.IsOccupied(dst) &&
+					hero.GetEnergy() >= cost {
+
+					// Random decision (50% chance). Adjust as you like.
+					if rand.Intn(2) == 0 {
+						fmt.Printf("[%s] queued WARP at (%d,%d) -> %v\n", hero.GetName(), pos.X, pos.Y, dst)
+						ga.SetAction(infra.Warp)
+					} else {
+						fmt.Printf("[%s] decided NOT to warp at (%d,%d)\n", hero.GetName(), pos.X, pos.Y)
+						ga.SetAction(infra.NoAction)
+					}
+				} else {
+					ga.SetAction(infra.NoAction)
+				}
+			} else {
+				ga.SetAction(infra.NoAction)
+			}
+
+			// ELSE: nothing special this turn
 		} else {
 			ga.SetAction(infra.NoAction)
 		}
@@ -690,4 +717,14 @@ func computeCentralStartPositions() []infra.Position {
 		{X: cx2, Y: cy2},
 		{X: cx2, Y: cy1},
 	}
+}
+
+// IsOccupied reports whether any non-exited hero occupies pos.
+func (serv *GameServer) IsOccupied(pos infra.Position) bool {
+	for _, h := range serv.heroes {
+		if !h.HasExited() && h.GetPos() == pos {
+			return true
+		}
+	}
+	return false
 }
