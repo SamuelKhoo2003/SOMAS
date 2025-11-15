@@ -22,19 +22,56 @@ type IGameAgent interface {
 	DoAction()
 
 	GetHeroType() hero.HeroType
-
-	// determine chair agent for iteration
-	DetermineChair(agents []IGameAgent) IGameAgent
+	SetHeroType(newHero hero.IHero)
 
 	// set round role
-	SetRoundRole(role string)
+	SetRoundRole(role Role)
+	GetRoundRole() Role
 	ResetRoundChairStatus(candidatesCnt int)
 
 	// create messages
-	GetRequestRoundStepMessage(proposedSteps []RoundStep) *RequestRoundStepMessage
-	GetReplyConfirmedRoundStepMessage(confirmedStep RoundStep) *ReplyConfirmedRoundStepMessage
+	GetRequestRoundProposalsMessage() *RequestRoundProposalsMessage
+	GetRequestRoundActionMessage(proposedActions []RoundAction) *RequestRoundActionMessage
+	GetReplyConfirmedRoundActionMessage(confirmedAction RoundAction) *ReplyConfirmedRoundActionMessage
 
 	// message handlers
-	HandleRequestRoundStepMessage(msg *RequestRoundStepMessage)
-	HandleReplyConfirmedRoundStepMessage(msg *ReplyConfirmedRoundStepMessage)
+	HandleRequestRoundProposalsMessage(msg *RequestRoundProposalsMessage)
+	HandleRequestRoundActionMessage(msg *RequestRoundActionMessage)
+	HandleReplyConfirmedRoundActionMessage(msg *ReplyConfirmedRoundActionMessage)
+
+	StartRound() /// To be invoked by GameServer every round (Movement turn) in phase 3
+
+	GetChairPhase3Ready() bool
+
+	// create messages
+	GetRequestNominatePlayerMessage(agentNames []string) *RequestNominatePlayerMessage
+	GetReplyPlayerNominationMessage(nominatedControllerNames []string) *ReplyPlayerNominationMessage
+	GetReplyConfirmedTeamMessage(confirmedControllerNames []string) *ReplyConfirmedTeamMessage
+	GetRequestVoteMessage(voteType string, voteOptions []string) *RequestVoteMessage
+	GetReplyVoteMessage(voteType string, voteOption int) *ReplyVoteMessage
+	// general use messages
+	GetAcknowledgeMessage(ackType string) *AcknowledgeMessage
+	GetCustomMessage(payload string) *CustomMessage
+	// handle messages
+	HandleRequestNominatePlayerMessage(msg *RequestNominatePlayerMessage)
+	HandleReplyPlayerNominationMessage(msg *ReplyPlayerNominationMessage)
+	HandleReplyConfirmedTeamMessage(msg *ReplyConfirmedTeamMessage)
+	HandleRequestVoteMessage(msg *RequestVoteMessage)
+	HandleReplyVoteMessage(msg *ReplyVoteMessage)
+	HandleAcknowledgeMessage(msg *AcknowledgeMessage)
+	HandleCustomMessage(msg *CustomMessage)
+	// interact with server
+	StartPhase1(agentNames []string, numAgents int)
+	StartPhase2()
+	GetChairPhase1Ready() int
+	GetName() string
+	GetChairCountMap() map[string]int
+	SetRole(role Role)
+
+	// Voting Logic
+	NominatePlayers(options []string) []string
+	DecideRulesMajority(voteType string, options []string) int
+
+	// Helper functions
+	DecideMajority(voteType string, tally []int) int
 }

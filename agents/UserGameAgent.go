@@ -286,9 +286,9 @@ func (uga *UserGameAgent) SetHero(newHero hero.IHero) {
 }
 
 // constructor for UserGameAgent
-func GetUserGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], hero_ hero.IHero) *UserGameAgent {
+func GetUserGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], hero_ hero.IHero, name string, role Role) *UserGameAgent {
 	return &UserGameAgent{
-		BaseGameAgent:    GetBaseGameAgent(funcs),
+		BaseGameAgent:    GetBaseGameAgent(funcs, name, role),
 		hero:             hero_,
 		MovementDir:      infra.NoDirection,
 		Action:           infra.NoAction,

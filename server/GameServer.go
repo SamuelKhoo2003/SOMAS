@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/server"
+	"github.com/google/uuid"
 	"github.com/jfgavin/SOMAS-CW-2025/agents"
 	"github.com/jfgavin/SOMAS-CW-2025/hero"
 	"github.com/jfgavin/SOMAS-CW-2025/infra"
@@ -19,17 +20,18 @@ type GameServer struct {
 	// ...and tell BaseServer we're using IGameAgent
 	*server.BaseServer[agents.IGameAgent]
 
-	env            *infra.Environment
-	mall           *infra.Mall
-	startPositions []infra.Position
-	conn           net.Conn
-	heroes         map[hero.HeroType]hero.IHero
+	env             *infra.Environment
+	mall            *infra.Mall
+	startPositions  []infra.Position
+	conn            net.Conn
+	heroes          map[hero.HeroType]hero.IHero
 	roundsRemaining int  // Timer: number of rounds remaining
 	timerActive     bool // Timer: whether the timer is active
 }
 
 // RunTurn now represents a full game inside an iteration.
 // Each call executes as many rounds as needed until all heroes escape or someone runs out of energy.
+// This is where the game loops (Phase 3). Therefore Phase 1 and 2 NEEDS TO BE COMPLETED by this stage
 func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 	fmt.Printf("\n====================[ ITERATION %d, GAME %d START ]====================\n", iterationIdx, gameIdx)
 
@@ -40,6 +42,7 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 		fmt.Fprintf(os.Stderr, "failed to stream initial game state: %v\n", err)
 	}
 
+	// Start of Phase 3
 	gameWon := false
 	for {
 		if serv.CheckWinCondition() {
@@ -62,6 +65,7 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 		if serv.timerActive {
 			fmt.Printf("Rounds remaining: %d\n", serv.roundsRemaining)
 		}
+		// Tell agents its the start of a round and allow them to decide on an action
 		serv.runRound()
 		round++
 
@@ -91,12 +95,12 @@ func (serv *GameServer) prepareNewGame(iterationIdx, gameIdx int) {
 	fmt.Printf("Timer initialized: %d rounds remaining\n", serv.roundsRemaining)
 }
 
+// This function executes Phase 3 of a iteration, where each call of runRound happens at
 func (serv *GameServer) runRound() {
 	// Execute any pending actions from the previous round (e.g. search tiles)
 	serv.RunActionTurn()
 
-	// Use intelligent movement strategy (heroes prioritise unlooted shops, then exits)
-	serv.SetIntelligentMovementDirections()
+	// This function should invoke all agents and make them decide on a movement direction / action
 	serv.RunMovementTurn()
 
 	// After movement, determine whether anyone should queue a search action for next round
@@ -115,6 +119,60 @@ func (serv *GameServer) runRound() {
 // just implement GameRunner
 func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 	fmt.Printf("\n========[ ITERATION %d BEGINNING ]========\n", iterationNum)
+
+	// Reset all agents' roles
+	for _, ag := range serv.GetAgentMap() {
+		ag.SetRole(agents.VoterRole)
+	}
+
+	fmt.Printf("----------------------\n")
+	fmt.Printf("Server: Starting Phase 1: Team Formation\n")
+	fmt.Printf("----------------------\n")
+
+	agentMap := serv.GetAgentMap()
+	// Convert map to slice of IDs
+	agentIDs := make([]uuid.UUID, 0, len(agentMap))
+	for id := range agentMap {
+		agentIDs = append(agentIDs, id)
+	}
+
+	// Choose random chair
+	randomIndex := rand.New(rand.NewSource(time.Now().UnixNano())).Intn(len(agentIDs))
+	chairID := agentIDs[randomIndex]
+
+	chairAgent := serv.AccessAgentByID(chairID)
+	chairAgent.SetRole(agents.ChairRole)
+
+	fmt.Printf("Chosen Chair Agent: %s\n", chairAgent.GetName())
+	//get list of names of all agents
+	agentNames := []string{}
+	for _, ag := range agentMap {
+		agentNames = append(agentNames, ag.GetName())
+	}
+
+	// start nomination phase for all agents
+	for _, ag := range agentMap {
+		ag.StartPhase1(agentNames, len(agentMap)-1)
+	}
+
+	// in loop, check for state of chairAgent, when count is done, print results
+	for {
+		if chairAgent.GetChairPhase1Ready() == 4 {
+			// all replies received
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	fmt.Printf("----------------------\n")
+	fmt.Printf("Server: Phase 1 Complete.\n")
+	fmt.Printf("Server: Starting Phase 2: Rule Formation\n")
+	fmt.Printf("----------------------\n")
+
+	// start phase 2 for all agents
+	for _, ag := range agentMap {
+		ag.StartPhase2()
+	}
 
 	// Shuffle hero assignements
 	allAgents := serv.GetAgentMap() // Get all agents (fixed thruout the game)
@@ -215,42 +273,47 @@ func (serv *GameServer) PrintGrid() {
 	}
 }
 
-// ========== INTELLIGENT METHODS ==========
-// SetIntelligentMovementDirections - My intelligent strategy for movement
-// (Kept for future use - not used in MVP)
-
-func (serv *GameServer) SetIntelligentMovementDirections() {
-	for _, ga := range serv.GetAgentMap() {
-		hero := serv.heroes[ga.GetHeroType()]
-		if !hero.HasExited() {
-			pos := hero.GetPos()
-			if serv.ShouldSearch(pos) {
-
-				fmt.Printf("[%s] is on search tile at (%d,%d); holding position to attempt unlock.\n",
-					hero.GetName(), pos.X, pos.Y)
-				ga.SetMovementDir(infra.NoDirection)
-				continue
-			}
-			if uga, ok := ga.(*agents.UserGameAgent); ok {
-				direction := uga.DecideMovementDirection()
-				if !serv.canMove(pos, direction, hero) {
-					direction = serv.pickFallbackDirection(pos, direction, hero)
-				}
-				ga.SetMovementDir(direction)
-			} else {
-				ga.SetMovementDir(serv.pickFallbackDirection(pos, infra.NoDirection, hero))
-			}
-		}
-	}
-}
-
 // make all agents move - one hero moves per turn to prevent collisions
 func (serv *GameServer) RunMovementTurn() {
 
-	// Testing messaging
-	fmt.Printf("=== TESTING MESSAGING ===\n")
-	serv.TestMessaging()
-	fmt.Printf("=== MESSAGING COMPLETE ===\n")
+	agentsMap := serv.GetAgentMap()
+
+	fmt.Printf("=== STARTED MOVEMENT TURN (ROUND) ===\n")
+
+	// TODO: Implement datastrcuture to pass game state to the agents
+	for _, ag := range agentsMap {
+		ag.StartRound()
+	}
+
+	// Loop to check if proposals are finalised and messaging is completed
+	// TODO: Communications team help implement same checking loop as phase 1 and 2
+
+	for _, ag := range agentsMap {
+		if ag.GetRoundRole() == agents.ControllerLeaderRole || ag.GetRoundRole() == agents.DictatorRole {
+
+			// Ask chair if voting is complete
+			// ag.checkIfVotingComplete()
+			for {
+				if ag.GetChairPhase3Ready() {
+					// all replies received
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+
+			// Get agent who's proposal won
+			// winningAgent = some_agent_that_won
+
+		}
+	}
+
+	// Look at the proposal, and call a special function in agent who has permission to perform the action
+	// action = winningAgent.PerformProposedAction()
+
+	// Perform the action agent decides to do (CAN BE ANYTHING)
+	// Use `hero.DoMevement(action)` to perform movement action in server physically
+
+	fmt.Printf("=== MOVEMENT TURN (ROUND) COMPLETE ===\n")
 
 	// Get all non-exited heroes
 	var activeHeroes []hero.IHero
@@ -307,22 +370,6 @@ func (serv *GameServer) nextPosition(current infra.Position, dir infra.Direction
 		Y: (current.Y + delta.Y + infra.GridSize) % infra.GridSize,
 	}
 	return next, true
-}
-
-func (serv *GameServer) pickFallbackDirection(current infra.Position, preferred infra.Direction, hero hero.IHero) infra.Direction {
-	if preferred != infra.NoDirection && serv.canMove(current, preferred, hero) {
-		return preferred
-	}
-	candidates := make([]infra.Direction, 0, 4)
-	for _, dir := range []infra.Direction{infra.North, infra.East, infra.South, infra.West} {
-		if serv.canMove(current, dir, hero) {
-			candidates = append(candidates, dir)
-		}
-	}
-	if len(candidates) == 0 {
-		return infra.NoDirection
-	}
-	return candidates[rand.Intn(len(candidates))]
 }
 
 func (serv *GameServer) ShouldSearch(pos infra.Position) bool {
@@ -511,64 +558,6 @@ func (serv *GameServer) CheckLootShopInteractions() {
 	}
 }
 
-func (serv *GameServer) TestMessaging() {
-	agentsMap := serv.GetAgentMap()
-	// Grab any agent (we just need one to invoke DetermineChair)
-	var any agents.IGameAgent
-	for _, ag := range agentsMap {
-		any = ag
-		break
-	}
-	if any == nil {
-		return
-	}
-
-	// 1) Pick a chair and set roles on all agents
-	all := make([]agents.IGameAgent, 0, 4)
-	for _, ag := range serv.GetAgentMap() {
-		all = append(all, ag)
-	}
-
-	chair := any.DetermineChair(all)
-	if chair == nil {
-		return
-	}
-
-	// 2) Each broadcasts sends ranked proposals to the chair
-	for _, ag := range all {
-		props := serv.buildProposalsFor(ag)
-		req := ag.GetRequestRoundStepMessage(props)
-
-		if ag == chair {
-			// broadcast won't deliver to the sender; ensure chair receives its own proposal
-			ag.SendSynchronousMessage(req, chair.GetID())
-		} else {
-			ag.BroadcastSynchronousMessage(req)
-		}
-	}
-}
-
-func (serv *GameServer) buildProposalsFor(ag agents.IGameAgent) []agents.RoundStep {
-	// MVP: propose three directions in a fixed preference order.
-	ht := ag.GetHeroType()
-	candidates := []infra.Direction{infra.North, infra.East, infra.South, infra.West}
-
-	// Shuffle to simulate each agent’s personal ranking
-	rand.Shuffle(len(candidates), func(i, j int) {
-		candidates[i], candidates[j] = candidates[j], candidates[i]
-	})
-
-	steps := make([]agents.RoundStep, 0, 3)
-	for i := 0; i < 3 && i < len(candidates); i++ {
-		steps = append(steps, agents.RoundStep{
-			Action:   infra.NoAction, // MVP: keep action neutral
-			Dir:      candidates[i],
-			HeroType: ht,
-		})
-	}
-	return steps
-}
-
 // make all agents message
 func (serv *GameServer) RunMessagingTurn() {
 	// Server-side coordination: Share information between all agents
@@ -702,8 +691,8 @@ func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
 		// Agent-hero assignment is redundant here
 		// Hero assignment is done in RunStartOfIteration
 		var hero hero.IHero = hero.GetBaseHero(pos, names[i])
-		var ga agents.IGameAgent = agents.GetUserGameAgent(serv, hero)
-
+		var ga agents.IGameAgent = agents.GetUserGameAgent(serv, hero, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
+		ga.SetHeroType(hero)
 		if uga, ok := ga.(*agents.UserGameAgent); ok {
 			// Heroes know all exits and shops from the start (they can see the mall layout)
 			for _, exitPos := range serv.mall.Exits {
