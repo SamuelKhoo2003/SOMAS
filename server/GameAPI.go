@@ -27,14 +27,16 @@ type HeroStats struct {
 
 // GameIteration represents a single frame/output
 type GameIteration struct {
-	Iteration      int          `json:"iteration"`
-	Game      int          `json:"game"`
-	Round     int          `json:"round"`
-	Turn           int          `json:"turn"` // backwards compatibility with the viewer
-	Board          [][]JSONTile `json:"board"`
-	Heroes         []HeroStats  `json:"heroes"`
-	TurnsRemaining int          `json:"turnsRemaining"`
-	TimerActive    bool         `json:"timerActive"`
+	Iteration      int            `json:"iteration"`
+	Game           int            `json:"game"`
+	Round          int            `json:"round"`
+	Turn           int            `json:"turn"` // backwards compatibility with the viewer
+	LayerIndex     int            `json:"layerIndex"`
+	LayerCount     int            `json:"layerCount"`
+	Layers         [][][]JSONTile `json:"layers"`
+	Heroes         []HeroStats    `json:"heroes"`
+	TurnsRemaining int            `json:"turnsRemaining"`
+	TimerActive    bool           `json:"timerActive"`
 }
 
 // StreamGameIteration outputs the current game state as JSON
@@ -44,42 +46,52 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 		return fmt.Errorf("no active socket connection")
 	}
 
-	// Build tile grid
-	gridLookup := make(map[infra.Position]hero.IHero)
-	for _, hero := range serv.heroes {
-		if !hero.HasExited() {
-			gridLookup[hero.GetPos()] = hero
-		}
-	}
+	// Build tile grids for each layer (allows viewer to switch layers locally)
+	layerCount := len(serv.env.Layers)
+	layers := make([][][]JSONTile, layerCount)
 
-	board := make([][]JSONTile, infra.GridSize)
-	for y := 0; y < infra.GridSize; y++ {
-		row := make([]JSONTile, infra.GridSize)
-		for x := 0; x < infra.GridSize; x++ {
-			pos := infra.Position{X: x, Y: y}
-			tile := infra.GetTile(serv.mall, pos)
-			locked := !infra.IsRegionUnlockedAtPos(serv.mall, pos)
-
-			if hero, ok := gridLookup[pos]; ok {
-				heroChar := []rune(hero.GetName())[0]
-				row[x] = JSONTile{
-					Type:           "hero",
-					Name:           string(heroChar),
-					UnderlyingType: infra.TileTypeName[tile.Type],
-					LootValue:      tile.LootValue,
-					Looted:         tile.LootValue == 0,
-					Locked:         locked,
-				}
-			} else {
-				row[x] = JSONTile{
-					Type:      infra.TileTypeName[tile.Type],
-					LootValue: tile.LootValue,
-					Looted:    tile.LootValue == 0,
-					Locked:    locked,
+	for li := 0; li < layerCount; li++ {
+		m := serv.env.Layers[li]
+		// Build quick lookup of heroes for this layer: only include heroes when this is the active serv.mall
+		gridLookup := make(map[infra.Position]hero.IHero)
+		if serv.mall == m {
+			for _, h := range serv.heroes {
+				if !h.HasExited() {
+					gridLookup[h.GetPos()] = h
 				}
 			}
 		}
-		board[y] = row
+
+		board := make([][]JSONTile, infra.GridSize)
+		for y := 0; y < infra.GridSize; y++ {
+			row := make([]JSONTile, infra.GridSize)
+			for x := 0; x < infra.GridSize; x++ {
+				pos := infra.Position{X: x, Y: y}
+				tile := infra.GetTile(m, pos)
+				locked := !infra.IsRegionUnlockedAtPos(m, pos)
+
+				if hero, ok := gridLookup[pos]; ok {
+					heroChar := []rune(hero.GetName())[0]
+					row[x] = JSONTile{
+						Type:           "hero",
+						Name:           string(heroChar),
+						UnderlyingType: infra.TileTypeName[tile.Type],
+						LootValue:      tile.LootValue,
+						Looted:         tile.LootValue == 0,
+						Locked:         locked,
+					}
+				} else {
+					row[x] = JSONTile{
+						Type:      infra.TileTypeName[tile.Type],
+						LootValue: tile.LootValue,
+						Looted:    tile.LootValue == 0,
+						Locked:    locked,
+					}
+				}
+			}
+			board[y] = row
+		}
+		layers[li] = board
 	}
 
 	// Build hero stats
@@ -92,12 +104,23 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 		})
 	}
 
+	// Determine current layer index (index of serv.mall within env.Layers)
+	currentLayer := 0
+	for i, m := range serv.env.Layers {
+		if m == serv.mall {
+			currentLayer = i
+			break
+		}
+	}
+
 	GameIteration := GameIteration{
 		Iteration:      iteration,
 		Game:           game,
 		Round:          round,
 		Turn:           round,
-		Board:          board,
+		LayerIndex:     currentLayer,
+		LayerCount:     layerCount,
+		Layers:         layers,
 		Heroes:         heroes,
 		TurnsRemaining: serv.roundsRemaining,
 		TimerActive:    serv.timerActive,

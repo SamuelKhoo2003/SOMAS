@@ -28,6 +28,7 @@ type Tile struct {
 	Occupied   bool
 	SearchLink *Region
 	WarpLink   *Tile
+	EscalatorLink *Tile
 }
 
 // Struct for one region of the mall grid

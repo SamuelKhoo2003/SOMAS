@@ -20,6 +20,7 @@ CELL_SIZE = 60
 SIDEBAR_SIZE = 220
 SIDEBAR_PADDING = 16
 SCREEN_SIZE = GRID_SIZE * CELL_SIZE
+ARROW_PADDING = 30
 screen = pygame.display.set_mode((SCREEN_SIZE + SIDEBAR_SIZE, SCREEN_SIZE))
 pygame.display.set_caption("Manic Maell-Strom")
 clock = pygame.time.Clock()
@@ -102,9 +103,15 @@ conn.close()
 sock.close()
 
 if grids:
-    GRID_SIZE = len(grids[0]["board"])
-    SCREEN_SIZE = GRID_SIZE * CELL_SIZE
-    screen = pygame.display.set_mode((SCREEN_SIZE + SIDEBAR_SIZE, SCREEN_SIZE))
+    first = grids[0]
+    if "layers" in first:
+        first_board = first.get("layers", [])[0]
+    else:
+        first_board = first.get("board")
+    if first_board:
+        GRID_SIZE = len(first_board)
+        SCREEN_SIZE = GRID_SIZE * CELL_SIZE
+        screen = pygame.display.set_mode((SCREEN_SIZE + SIDEBAR_SIZE, SCREEN_SIZE))
 
 # ---------------------------
 # Helper functions
@@ -113,7 +120,14 @@ def draw_arrow(rect, direction="left", color=(255, 153, 0)):
     x, y, w, h = rect
     if direction == "left":
         points = [(x + w, y), (x + w, y + h), (x, y + h / 2)]
+    elif direction == "right":
+        points = [(x, y), (x, y + h), (x + w, y + h / 2)]
+    elif direction == "up":
+        points = [(x + w / 2, y), (x, y + h), (x + w, y + h)]
+    elif direction == "down":
+        points = [(x, y), (x + w, y), (x + w / 2, y + h)]
     else:
+        # default to right if unknown
         points = [(x, y), (x, y + h), (x + w, y + h / 2)]
     pygame.draw.polygon(screen, color, points)
 
@@ -126,6 +140,7 @@ def arrow_clicked(rect, mouse_pos):
 # ---------------------------
 current_index = 0
 selected_hero = None
+selected_layer = 0
 running = True
 while running:
     mouse = pygame.mouse.get_pos()
@@ -146,7 +161,22 @@ while running:
     screen.fill((77, 77, 77))
     selected_hero = None
 
-    for y, row in enumerate(grid["board"]):
+    # Choose which board to render: new API provides `layers` (list of boards)
+    board = None
+    if "layers" in grid:
+        layer_count = grid.get("layerCount", len(grid.get("layers", [])))
+        # clamp selected_layer to available range
+        if selected_layer >= layer_count:
+            selected_layer = layer_count - 1
+        if selected_layer < 0:
+            selected_layer = 0
+        board = grid.get("layers", [])[selected_layer]
+    else:
+        # fallback (if server hasn't provided layers)
+        layer_count = 0
+        board = grid.get("board")
+
+    for y, row in enumerate(board):
         for x, tile in enumerate(row):
             rect = pygame.Rect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE)
             pos = (x * CELL_SIZE, y * CELL_SIZE)
@@ -204,12 +234,12 @@ while running:
 
     # Arrows
     arrow_w, arrow_h = 40, 40
-    padding = 30
-    left_rect = (SCREEN_SIZE + SIDEBAR_SIZE / 2 - arrow_w - padding, SCREEN_SIZE - arrow_h - padding, arrow_w, arrow_h)
-    right_rect = (SCREEN_SIZE + SIDEBAR_SIZE / 2 + padding, SCREEN_SIZE - arrow_h - padding, arrow_w, arrow_h)
+    left_rect = (SCREEN_SIZE + SIDEBAR_SIZE / 2 - arrow_w - ARROW_PADDING, SCREEN_SIZE - arrow_h - ARROW_PADDING, arrow_w, arrow_h)
+    right_rect = (SCREEN_SIZE + SIDEBAR_SIZE / 2 + ARROW_PADDING, SCREEN_SIZE - arrow_h - ARROW_PADDING, arrow_w, arrow_h)
     draw_arrow(left_rect, "left")
     draw_arrow(right_rect, "right")
 
+    # (Layer arrows are drawn after the sidebar/header so label layout can be dynamic)
     if click:
         if arrow_clicked(left_rect, mouse) and current_index > 0:
             current_index -= 1
@@ -229,18 +259,80 @@ while running:
         rendered = sidebar_font.render(text, True, (255, 255, 255))
         screen.blit(rendered, (sidebar_x, sidebar_y + idx * SIDEBAR_PADDING))
 
-    # Timer display (after the sidebar lines)
+    # Timer display
     timer_active = grid.get('timerActive', False)
     turns_remaining = grid.get('turnsRemaining', '?')
-    current_y = sidebar_y + len(sidebar_lines) * SIDEBAR_PADDING
+    timer_y = sidebar_y + len(sidebar_lines) * SIDEBAR_PADDING
     if timer_active:
         timer_color = (255, 69, 0) if turns_remaining != '?' and turns_remaining < 10 else (255, 255, 255)
         timer_text = sidebar_font.render(f"Time Left: {turns_remaining}", True, timer_color)
-        screen.blit(timer_text, (sidebar_x, current_y))
-        current_y += SIDEBAR_PADDING
+        screen.blit(timer_text, (sidebar_x, timer_y))
+
+    # Floor display (UI shows "Floor" while API still uses "layers")
+    layers_y = timer_y + SIDEBAR_PADDING
+    if "layers" in grid:
+        layer_text = sidebar_font.render(f"Floor: {selected_layer+1}/{layer_count}", True, (255,255,255))
+        screen.blit(layer_text, (sidebar_x, layers_y))
+
+    # Layer arrows (up/down) in sidebar - position inside sidebar for clarity
+    layer_w, layer_h = 36, 36
+    header_lines = len(sidebar_lines)
+    arrows_y_start = SCREEN_SIZE - 6 * ARROW_PADDING
+    up_rect = (sidebar_x + 8, arrows_y_start, layer_w, layer_h)
+    down_rect = (sidebar_x + 8, arrows_y_start + layer_h + 8, layer_w, layer_h)
+
+    # Draw up/down arrows using draw_arrow helper
+    ux, uy, uw, uh = up_rect
+    dx, dy, dw, dh = down_rect
+
+    # Determine availability and colours
+    up_active = layer_count > 0 and selected_layer < layer_count-1
+    down_active = layer_count > 0 and selected_layer > 0
+    up_color = (255, 153, 0) if up_active else (100, 100, 100)
+    down_color = (255, 153, 0) if down_active else (100, 100, 100)
+    draw_arrow(up_rect, "up", up_color)
+    draw_arrow(down_rect, "down", down_color)
+
+    # Dynamic labels next to arrows describing the target or state
+    if layer_count <= 1:
+        label_up_text = "No Other"
+        label_down_text = "Floors"
+        label_color_up = label_color_down = (180, 180, 180)
+    else:
+        if up_active:
+            # Up moves to the next higher index -> display 1-based target floor
+            label_up_text = f"To Floor {selected_layer+2}"
+            label_color_up = (255, 255, 255)
+        else:
+            label_up_text = "Top Floor" if selected_layer == layer_count-1 else "N/A"
+            label_color_up = (180, 180, 180)
+
+        if down_active:
+            # Down moves to the previous index -> display 1-based target floor
+            label_down_text = f"To Floor {selected_layer}"
+            label_color_down = (255, 255, 255)
+        else:
+            label_down_text = "Bottom Floor" if selected_layer == 0 else "N/A"
+            label_color_down = (180, 180, 180)
+
+    label_up = sidebar_font.render(label_up_text, True, label_color_up)
+    label_down = sidebar_font.render(label_down_text, True, label_color_down)
+    screen.blit(label_up, (sidebar_x + 8 + layer_w + 8, uy + (uh - label_up.get_height()) // 2))
+    screen.blit(label_down, (sidebar_x + 8 + layer_w + 8, dy + (dh - label_down.get_height()) // 2))
+
+    # Handle all arrow clicks (placed here since clicks for layer labels registered after label logic)
+    if click:
+        if arrow_clicked(up_rect, mouse) and up_active:
+            selected_layer = min(selected_layer + 1, max(0, layer_count-1))
+        elif arrow_clicked(down_rect, mouse) and down_active:
+            selected_layer = max(selected_layer - 1, 0)
+        elif arrow_clicked(left_rect, mouse) and current_index > 0:
+            current_index -= 1
+        elif arrow_clicked(right_rect, mouse) and current_index < len(grids) - 1:
+            current_index += 1
 
     if selected_hero:
-        stats_y = current_y + SIDEBAR_PADDING
+        stats_y = layers_y + 2 * SIDEBAR_PADDING
         for key in ["name", "energy", "loot"]:
             if key in selected_hero:
                 text = sidebar_font.render(f"{key.title()}: {selected_hero[key]}", True, (255, 255, 255))
