@@ -232,19 +232,12 @@ while running:
             pygame.draw.rect(screen, (50, 50, 50), rect, 1)
 
 
-    # Arrows
+    # Game State Arrows
     arrow_w, arrow_h = 40, 40
     left_rect = (SCREEN_SIZE + SIDEBAR_SIZE / 2 - arrow_w - ARROW_PADDING, SCREEN_SIZE - arrow_h - ARROW_PADDING, arrow_w, arrow_h)
     right_rect = (SCREEN_SIZE + SIDEBAR_SIZE / 2 + ARROW_PADDING, SCREEN_SIZE - arrow_h - ARROW_PADDING, arrow_w, arrow_h)
     draw_arrow(left_rect, "left")
     draw_arrow(right_rect, "right")
-
-    # (Layer arrows are drawn after the sidebar/header so label layout can be dynamic)
-    if click:
-        if arrow_clicked(left_rect, mouse) and current_index > 0:
-            current_index -= 1
-        elif arrow_clicked(right_rect, mouse) and current_index < len(grids) - 1:
-            current_index += 1
 
     # Sidebar
     sidebar_x = SCREEN_SIZE + SIDEBAR_PADDING
