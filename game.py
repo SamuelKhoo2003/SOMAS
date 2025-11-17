@@ -40,8 +40,9 @@ def load_scaled_image(path, size):
     return pygame.transform.scale(img, size)
 
 # Tile textures
-for name in ["floor", "portal", "shop", "search", "time", "warp"]:
+for name in ["floor", "portal", "shop", "search", "time", "warp", "escalator_up", "escalator_down"]:
     TILE_IMAGES[name] = load_scaled_image(ASSETS_DIR / f"{name}.png", (CELL_SIZE, CELL_SIZE))
+
 TILE_MAP = {
     "empty": "floor",
     "exit": "portal",
@@ -49,6 +50,8 @@ TILE_MAP = {
     "search": "search",
     "time": "time",
     "warp": "warp",
+    "escalator_up": "escalator_up",
+    "escalator_down": "escalator_down"
 }
 
 # Hero textures
@@ -186,11 +189,22 @@ while running:
 
             # --- Tile texture ---
             tile_type = tile.get("type", "empty")
-            if tile_type != "floor" and tile_type != "hero":
+            if tile_type not in ["floor", "hero", "escalator"]:
                 texture_key = TILE_MAP.get(tile_type, "floor")
                 img = TILE_IMAGES.get(texture_key)
                 if img:
                     screen.blit(img, pos)
+
+            # -- Escalator Rendering
+            if tile_type == "escalator":
+                # Use escalator direction metadata if present
+                dir_val = tile.get("escalatorDir", 0)
+                if dir_val >= 0:
+                    escalator_img = TILE_IMAGES.get("escalator_up")
+                else:
+                    escalator_img = TILE_IMAGES.get("escalator_down")
+                if escalator_img:
+                    screen.blit(escalator_img, pos)
 
             # --- Loot value text (for shops and time tiles) ---
             loot_value = tile.get("lootValue", 0)
@@ -326,9 +340,14 @@ while running:
 
     if selected_hero:
         stats_y = layers_y + 2 * SIDEBAR_PADDING
-        for key in ["name", "energy", "loot"]:
+        for key in ["name", "energy", "loot", "layer"]:
             if key in selected_hero:
-                text = sidebar_font.render(f"{key.title()}: {selected_hero[key]}", True, (255, 255, 255))
+                value = selected_hero[key]
+                # Display layer as "Floor X" (1-indexed)
+                if key == "layer":
+                    text = sidebar_font.render(f"Floor: {value + 1}", True, (255, 255, 255))
+                else:
+                    text = sidebar_font.render(f"{key.title()}: {value}", True, (255, 255, 255))
                 screen.blit(text, (sidebar_x, stats_y))
                 stats_y += SIDEBAR_PADDING
 

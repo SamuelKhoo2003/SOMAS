@@ -12,6 +12,10 @@ type IHero interface {
 	GetPos() infra.Position
 	SetPos(pos infra.Position)
 
+	SetTile(newTile *infra.Tile)
+
+	GetLayer() int
+
 	DoMovement(movementDir infra.Direction)
 
 	HasExited() bool
@@ -32,7 +36,7 @@ type IHero interface {
 
 	ResetLoot()
 
-	TeleportTo(pos infra.Position)
+	TeleportTo(tile *infra.Tile)
 }
 
 const (

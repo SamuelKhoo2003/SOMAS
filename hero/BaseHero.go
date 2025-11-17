@@ -6,18 +6,28 @@ import (
 
 type BaseHero struct {
 	name          HeroType
-	pos           infra.Position
+	tile          *infra.Tile
 	energy        int
 	loot          int
 	hasExitedFlag bool
 }
 
 func (h *BaseHero) GetPos() infra.Position {
-	return h.pos
+	return h.tile.Pos
 }
 
 func (h *BaseHero) SetPos(pos infra.Position) {
-	h.pos = pos
+	mall := h.tile.ParentRegion.ParentMall
+	newTile := infra.GetTile(mall, pos)
+	h.tile = newTile
+}
+
+func (h *BaseHero) SetTile(newTile *infra.Tile) {
+	h.tile = newTile
+}
+
+func (h *BaseHero) GetLayer() int {
+	return h.tile.Layer
 }
 
 func (h *BaseHero) GetHeroType() HeroType {
@@ -80,12 +90,18 @@ func (h *BaseHero) DoMovement(movementDir infra.Direction) {
 	}
 
 	if h.energy > 0 {
-		h.pos.X += delta.X
-		h.pos.Y += delta.Y
+		mall := h.tile.ParentRegion.ParentMall
+		newPos := infra.Position{
+			X: h.tile.Pos.X + delta.X,
+			Y: h.tile.Pos.Y + delta.Y,
+		}
 
 		// wrap around grid (Pac-Man style)
-		h.pos.X = (h.pos.X + infra.GridSize) % infra.GridSize
-		h.pos.Y = (h.pos.Y + infra.GridSize) % infra.GridSize
+		newPos.X = (newPos.X + infra.GridSize) % infra.GridSize
+		newPos.Y = (newPos.Y + infra.GridSize) % infra.GridSize
+
+		newTile := infra.GetTile(mall, newPos)
+		h.tile = newTile
 
 		h.energy--
 	}
@@ -106,9 +122,9 @@ func (h *BaseHero) ResetLoot() {
 	h.loot = 0
 }
 
-func GetBaseHero(pos_ infra.Position, name_ HeroType) *BaseHero {
+func GetBaseHero(tile_ *infra.Tile, name_ HeroType) *BaseHero {
 	return &BaseHero{
-		pos:           pos_,
+		tile:          tile_,
 		name:          name_,
 		energy:        infra.StartingEnergy,
 		loot:          0,
@@ -117,9 +133,9 @@ func GetBaseHero(pos_ infra.Position, name_ HeroType) *BaseHero {
 }
 
 // TeleportTo instantly moves the hero to pos (no wrap, no energy change).
-func (h *BaseHero) TeleportTo(pos infra.Position) {
+func (h *BaseHero) TeleportTo(tile *infra.Tile) {
 	if h.HasExited() {
 		return
 	}
-	h.pos = pos
+	h.tile = tile
 }

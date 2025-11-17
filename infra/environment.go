@@ -10,9 +10,10 @@ const (
 	NumAgents      = 4
 	StartingEnergy = 100
 
-	RegionSize = 4 // Region is a 4x4 Tile
-	MallSize   = 3 // Mall is a 3x3 Region
-	GridSize   = RegionSize * MallSize
+	RegionSize        = 4 // Region is a 4x4 Tile
+	MallSize          = 3 // Mall is a 3x3 Region
+	GridSize          = RegionSize * MallSize
+	DefaultLayerCount = 4
 
 	DefaultShopCount     = 8
 	DefaultShopLootMin   = 1
@@ -22,7 +23,8 @@ const (
 	TimeTileBonusMin     = 5  // Minimum number of rounds added when using a time tile
 	TimeTileBonusMax     = 10 // Maximum number of rounds added when using a time tile
 
-	DefaultWarpPairCount = 2
+	DefaultWarpPairCount      = 2
+	DefaultEscalatorPairCount = 2
 )
 
 // CreateEnvironment builds a `RegionSize`x`RegionSize` mall partitioned into `MallSize`x`MallSize` regions.
@@ -30,59 +32,130 @@ const (
 // numShops controls how many loot shops to place, each receiving a random loot value in [lootMin, lootMax].
 func CreateEnvironment() *Environment {
 	env := &Environment{
-		Layers: []*Mall{NewMall()},
+		Layers: []*Mall{NewStartingMall()},
+	}
+	for layer := range DefaultLayerCount - 1 { // Alteady have one layer, so sub 1
+		lowerMall := env.Layers[layer]
+		env.Layers = append(env.Layers, NewMall(lowerMall))
 	}
 	return env
 }
 
-func NewTile(tileType TileType, lootValue int) *Tile {
+func NewNormalTile(parentRegion *Region, pos Position) *Tile {
 	return &Tile{
-		Type:       tileType,
-		LootValue:  lootValue,
-		Occupied:   false,
-		SearchLink: nil,
-		WarpLink:   nil,
+		Type:          NormalTile,
+		LootValue:     0,
+		Occupied:      false,
+		SearchLink:    nil,
+		WarpLink:      nil,
+		EscalatorLink: nil,
+
+		ParentRegion: parentRegion,
+		Pos:          pos,
+		Layer:        parentRegion.ParentMall.LayerNum,
 	}
 }
 
-func NewSearchTile(target *Region) *Tile {
-	return &Tile{
-		Type:       SearchTile,
-		LootValue:  0,
-		Occupied:   false,
-		SearchLink: target,
-		WarpLink:   nil,
-	}
+func (tile *Tile) ConvertShopTile(loot int) {
+	tile.Type = LootShopTile
+	tile.LootValue = loot
+	tile.SearchLink = nil
+	tile.WarpLink = nil
+	tile.EscalatorLink = nil
 }
 
-func NewWarpTile(destTile *Tile) *Tile {
-	return &Tile{
-		Type:       WarpTile,
-		LootValue:  0,
-		Occupied:   false,
-		SearchLink: nil,
-		WarpLink:   destTile,
-	}
+func (tile *Tile) ConvertTimeTile(time int) { // We store the time bonus as loot. Maybe change?
+	tile.Type = TimeTile
+	tile.LootValue = time
+	tile.SearchLink = nil
+	tile.WarpLink = nil
+	tile.EscalatorLink = nil
 }
 
-func NewRegion(unlocked bool) *Region {
+func (tile *Tile) ConvertSearchTile(target *Region) {
+	tile.Type = SearchTile
+	tile.LootValue = 0
+	tile.SearchLink = target
+	tile.WarpLink = nil
+	tile.EscalatorLink = nil
+}
+
+func (tile *Tile) ConvertWarpTile(destTile *Tile) {
+	tile.Type = WarpTile
+	tile.LootValue = 0
+	tile.SearchLink = nil
+	tile.WarpLink = destTile
+	tile.EscalatorLink = nil
+}
+
+func (tile *Tile) ConvertEscalatorTile(destTile *Tile) {
+	tile.Type = EscalatorTile
+	tile.LootValue = 0
+	tile.SearchLink = nil
+	tile.WarpLink = nil
+	tile.EscalatorLink = destTile
+}
+
+func NewRegion(parentMall *Mall, pos Position, unlocked bool) *Region {
 	r := &Region{Unlocked: unlocked}
+	r.Layer = parentMall.LayerNum
+	r.Pos = pos
+	r.ParentMall = parentMall
 	for i := 0; i < RegionSize; i++ {
 		for j := 0; j < RegionSize; j++ {
-			r.Tiles[i][j] = NewTile(NormalTile, 0)
+			tilePos := Position{
+				X: r.Pos.X*RegionSize + j,
+				Y: r.Pos.Y*RegionSize + i,
+			}
+			r.Tiles[i][j] = NewNormalTile(r, tilePos)
 		}
 	}
 	return r
 }
 
-func NewMall() *Mall {
+func NewMall(lowerMall *Mall) *Mall {
 	m := &Mall{}
+	m.LayerNum = lowerMall.LayerNum + 1
+
+	for i := 0; i < MallSize; i++ {
+		for j := 0; j < MallSize; j++ {
+			regionPos := Position{
+				X: j,
+				Y: i,
+			}
+			m.Regions[i][j] = NewRegion(m, regionPos, false)
+		}
+	}
+
+	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+
+	m.Exits = SetMallExits(m)
+	m.SearchTiles = GenerateSearchTiles(m, rng)
+	if lowerMall != nil {
+		lowerEscalators, upperEscalators := GenerateEscalatorPairs(lowerMall, m, rng)
+		lowerMall.EscalatorTiles = append(lowerMall.EscalatorTiles, lowerEscalators...)
+		m.EscalatorTiles = upperEscalators
+	}
+	m.Shops = GenerateShops(m, rng)
+	m.TimeTiles = GenerateTimeTiles(m, rng)
+	m.WarpTiles = GenerateWarpPairs(m, rng)
+
+	return m
+}
+
+func NewStartingMall() *Mall {
+	m := &Mall{}
+	m.LayerNum = 0
 
 	centroid := MallSize / 2
 	for i := 0; i < MallSize; i++ {
 		for j := 0; j < MallSize; j++ {
 			unlocked := i == centroid && j == centroid
-			m.Regions[i][j] = NewRegion(unlocked)
+			regionPos := Position{
+				X: j,
+				Y: i,
+			}
+			m.Regions[i][j] = NewRegion(m, regionPos, unlocked)
 		}
 	}
 
@@ -155,7 +228,7 @@ func SetMallExits(m *Mall) []Position {
 			}
 			exits = append(exits, pos)
 			tile := GetTile(m, pos)
-			*tile = *NewTile(ExitTile, 0)
+			tile.Type = ExitTile
 		}
 	}
 
@@ -207,9 +280,9 @@ func PlaceSearchTileOnEdge(from *Region, to *Region, dx, dy int, rng *rand.Rand)
 			ly = RegionSize - 1
 		}
 
-		if from.Tiles[lx][ly].Type == NormalTile {
-			// Pass the pointer to the actual region in the mall
-			from.Tiles[lx][ly] = NewSearchTile(to)
+		edgeTile := from.Tiles[lx][ly]
+		if edgeTile.Type == NormalTile {
+			edgeTile.ConvertSearchTile(to)
 			return Position{X: ly, Y: lx}
 		}
 	}
@@ -217,7 +290,7 @@ func PlaceSearchTileOnEdge(from *Region, to *Region, dx, dy int, rng *rand.Rand)
 	// fallback: overwrite one at random
 	lx := rng.Intn(RegionSize)
 	ly := RegionSize - 1
-	from.Tiles[lx][ly] = NewSearchTile(to)
+	from.Tiles[lx][ly].ConvertSearchTile(to)
 	return Position{X: ly, Y: lx}
 }
 
@@ -319,7 +392,7 @@ func GenerateShops(m *Mall, rng *rand.Rand) []Position {
 		}
 
 		loot := rng.Intn(DefaultShopLootMax-DefaultShopLootMin+1) + DefaultShopLootMin
-		*tile = *NewTile(LootShopTile, loot)
+		tile.ConvertShopTile(loot)
 		locations = append(locations, pos)
 		placed++
 	}
@@ -346,8 +419,8 @@ func GenerateWarpPairs(m *Mall, rng *rand.Rand) []Position {
 			continue
 		}
 
-		*tile1 = *NewWarpTile(tile2)
-		*tile2 = *NewWarpTile(tile1)
+		tile1.ConvertWarpTile(tile2)
+		tile2.ConvertWarpTile(tile1)
 		locations = append(locations, pos1)
 		locations = append(locations, pos2)
 		placed++
@@ -363,6 +436,37 @@ func GetWarpDestination(m *Mall, pos Position) (Position, bool) {
 	dstTile := tile.WarpLink
 	dstPos := GetTilePos(m, dstTile)
 	return dstPos, false
+}
+
+func GenerateEscalatorPairs(lowerMall *Mall, upperMall *Mall, rng *rand.Rand) ([]Position, []Position) {
+	placed := 0
+	lowerLocations := []Position{}
+	upperLocations := []Position{}
+
+	for placed < DefaultEscalatorPairCount {
+		randX, randY := rng.Intn(GridSize), rng.Intn(GridSize)
+		lowerPos := Position{
+			X: randX,
+			Y: randY,
+		}
+		upperPos := Position{
+			X: randX,
+			Y: randY,
+		}
+
+		lowerTile := GetTile(lowerMall, lowerPos)
+		upperTile := GetTile(upperMall, upperPos)
+		if lowerTile == upperTile || lowerTile == nil || lowerTile.Type != NormalTile || upperTile == nil || upperTile.Type != NormalTile {
+			continue
+		}
+
+		lowerTile.ConvertEscalatorTile(upperTile)
+		upperTile.ConvertEscalatorTile(lowerTile)
+		lowerLocations = append(lowerLocations, lowerPos)
+		upperLocations = append(upperLocations, upperPos)
+		placed++
+	}
+	return lowerLocations, upperLocations
 }
 
 func RegionToGridPos(regionIdx Position, locals []Position) []Position {
@@ -414,9 +518,40 @@ func GenerateTimeTiles(m *Mall, rng *rand.Rand) []Position {
 		// LootValue stores the number of rounds this time tile will add (random between min and max)
 		// A value of 0 means the tile has been used
 		timeBonus := rng.Intn(TimeTileBonusMax-TimeTileBonusMin+1) + TimeTileBonusMin
-		*tile = *NewTile(TimeTile, timeBonus)
+		tile.ConvertTimeTile(timeBonus)
 		locations = append(locations, pos)
 		placed++
 	}
 	return locations
+}
+
+func (env *Environment) GetStartTiles() []*Tile {
+	startMall := env.Layers[0]
+	centroid := MallSize / 2
+	startRegion := startMall.Regions[centroid][centroid]
+	startPositions := []Position{
+		{
+			X: RegionSize / 2,
+			Y: RegionSize / 2,
+		},
+		{
+			X: RegionSize / 2,
+			Y: RegionSize/2 - 1,
+		},
+		{
+			X: RegionSize/2 - 1,
+			Y: RegionSize / 2,
+		},
+		{
+			X: RegionSize/2 - 1,
+			Y: RegionSize/2 - 1,
+		},
+	}
+
+	tiles := []*Tile{}
+	for _, pos := range startPositions {
+		tile := startRegion.Tiles[pos.X][pos.Y]
+		tiles = append(tiles, tile)
+	}
+	return tiles
 }

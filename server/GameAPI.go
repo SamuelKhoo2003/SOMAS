@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/jfgavin/SOMAS-CW-2025/hero"
+	heroPkg "github.com/jfgavin/SOMAS-CW-2025/hero"
 	"github.com/jfgavin/SOMAS-CW-2025/infra"
 )
 
@@ -16,6 +16,9 @@ type JSONTile struct {
 	LootValue      int    `json:"lootValue,omitempty"`
 	Looted         bool   `json:"looted,omitempty"`
 	Locked         bool   `json:"locked"`
+
+	// Escalator metadata (optional)
+	EscalatorDir int `json:"escalatorDir,omitempty"` // 1 = up, -1 = down
 }
 
 // HeroStats for output
@@ -23,6 +26,7 @@ type HeroStats struct {
 	Name   string `json:"name"`
 	Energy int    `json:"energy"`
 	Loot   int    `json:"loot"`
+	Layer  int    `json:"layer"`
 }
 
 // GameIteration represents a single frame/output
@@ -50,15 +54,12 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 	layerCount := len(serv.env.Layers)
 	layers := make([][][]JSONTile, layerCount)
 
-	for li := 0; li < layerCount; li++ {
-		m := serv.env.Layers[li]
-		// Build quick lookup of heroes for this layer: only include heroes when this is the active serv.mall
-		gridLookup := make(map[infra.Position]hero.IHero)
-		if serv.mall == m {
-			for _, h := range serv.heroes {
-				if !h.HasExited() {
-					gridLookup[h.GetPos()] = h
-				}
+	for li, m := range serv.env.Layers {
+		// Build quick lookup of heroes for this layer only
+		gridLookup := make(map[infra.Position]heroPkg.IHero)
+		for _, h := range serv.heroes {
+			if !h.HasExited() && h.GetLayer() == li {
+				gridLookup[h.GetPos()] = h
 			}
 		}
 
@@ -81,12 +82,38 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 						Locked:         locked,
 					}
 				} else {
-					row[x] = JSONTile{
+					jt := JSONTile{
 						Type:      infra.TileTypeName[tile.Type],
 						LootValue: tile.LootValue,
 						Looted:    tile.LootValue == 0,
 						Locked:    locked,
 					}
+
+					// If this is an escalator, include direction and destination for viewer
+					if tile.Type == infra.EscalatorTile {
+						destTile := tile.EscalatorLink
+						destLayer := destTile.Layer
+						destPos := destTile.Pos
+						// Set direction based on destination layer
+						switch {
+						case destLayer > li:
+							jt.EscalatorDir = 1
+						case destLayer < li:
+							jt.EscalatorDir = -1
+						default:
+							jt.EscalatorDir = 0
+						}
+
+						// Check if escalator destination is unavailable and set Locked accordingly
+						if destLayer < 0 || destLayer >= len(serv.env.Layers) {
+							jt.Locked = true
+						} else if !infra.IsRegionUnlockedAtPos(serv.env.Layers[destLayer], destPos) {
+							jt.Locked = true
+						} else if serv.IsOccupied(destPos, destLayer) {
+							jt.Locked = true
+						}
+					}
+					row[x] = jt
 				}
 			}
 			board[y] = row
@@ -101,13 +128,14 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 			Name:   hero.GetName(),
 			Energy: hero.GetEnergy(),
 			Loot:   hero.GetLootAmount(),
+			Layer:  hero.GetLayer(),
 		})
 	}
 
 	// Determine current layer index (index of serv.mall within env.Layers)
 	currentLayer := 0
 	for i, m := range serv.env.Layers {
-		if m == serv.mall {
+		if m == serv.startMall {
 			currentLayer = i
 			break
 		}

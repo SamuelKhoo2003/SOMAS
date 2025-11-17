@@ -21,12 +21,13 @@ type GameServer struct {
 	*server.BaseServer[agents.IGameAgent]
 
 	env             *infra.Environment
-	mall            *infra.Mall
-	startPositions  []infra.Position
+	startMall       *infra.Mall
 	conn            net.Conn
 	heroes          map[hero.HeroType]hero.IHero
 	roundsRemaining int  // Timer: number of rounds remaining
 	timerActive     bool // Timer: whether the timer is active
+	// Track heroes who used teleport actions (escalator, warp) this round to prevent double-movement
+	usedTeleportThisRound map[hero.HeroType]bool
 }
 
 // RunTurn now represents a full game inside an iteration.
@@ -67,13 +68,13 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 		}
 		// Tell agents its the start of a round and allow them to decide on an action
 		serv.runRound()
-		round++
 
 		// Decrement timer after the round completes
 		if serv.timerActive {
 			serv.roundsRemaining--
 		}
 
+		round++
 		if err := StreamGameIteration(serv, iterationIdx, gameIdx, round); err != nil {
 			fmt.Fprintf(os.Stderr, "failed to stream game state: %v\n", err)
 		}
@@ -97,6 +98,9 @@ func (serv *GameServer) prepareNewGame(iterationIdx, gameIdx int) {
 
 // This function executes Phase 3 of a iteration, where each call of runRound happens at
 func (serv *GameServer) runRound() {
+	// Clear teleport action tracking for this round
+	serv.usedTeleportThisRound = make(map[hero.HeroType]bool)
+
 	// Execute any pending actions from the previous round (e.g. search tiles)
 	serv.RunActionTurn()
 
@@ -216,60 +220,72 @@ func (serv *GameServer) RunEndOfIteration(int) {
 
 // output current grid of agents
 func (serv *GameServer) PrintGrid() {
-	fmt.Println("Legend: Hero on tile shown as [HeroTile], e.g., [dS]=dero on Shop, [e?]=edrick on Search")
-	fmt.Println("        [d/e/t/o]=hero, [X]=exit, [?]=search, [W]=warp, [S]=shop(unlooted), [$]=shop(looted), [T]=time(unused), [t]=time(used), [.]=normal")
-	fmt.Println("Current Grid State:")
+	fmt.Println("Legend: Hero on tile shown as [HeroTile], e.g., [dS]=dwarf on Shop, [e?]=edrick on Search")
+	fmt.Println("        [d/e/t/o]=hero, [X]=exit, [?]=search, [W]=warp, [S]=shop(unlooted), [$]=shop(looted), [T]=time(unused), [t]=time(used), [^]=escalator up, [v]=escalator down, [.]=normal")
 
-	// Build a quick lookup from reported positions
-	gridLookup := make(map[infra.Position]hero.IHero)
-	for _, hero := range serv.heroes {
-		if !hero.HasExited() {
-			gridLookup[hero.GetPos()] = hero
-		}
-	}
+	// Print each layer separately
+	for layerIdx := 0; layerIdx < len(serv.env.Layers); layerIdx++ {
+		layer := serv.env.Layers[layerIdx]
+		fmt.Printf("\n=== LAYER %d ===\n", layerIdx)
 
-	for y := range infra.GridSize {
-		for x := range infra.GridSize {
-			pos := infra.Position{X: x, Y: y}
-			tile := infra.GetTile(serv.mall, pos)
-
-			// Get tile character
-			var tileChar rune
-			switch tile.Type {
-			case infra.ExitTile:
-				tileChar = 'X'
-			case infra.SearchTile:
-				tileChar = '?'
-			case infra.WarpTile:
-				tileChar = 'W'
-			case infra.LootShopTile:
-				if serv.IsShopLooted(pos) {
-					tileChar = '$'
-				} else {
-					tileChar = 'S'
-				}
-			case infra.TimeTile:
-				if tile.LootValue > 0 {
-					tileChar = 'T' // Unused time tile
-				} else {
-					tileChar = 't' // Used time tile
-				}
-			default:
-				tileChar = '.'
+		// Build a quick lookup from reported positions for this layer only
+		gridLookup := make(map[infra.Position]hero.IHero)
+		for _, hero := range serv.heroes {
+			if !hero.HasExited() && hero.GetLayer() == layerIdx {
+				gridLookup[hero.GetPos()] = hero
 			}
-
-			// Check if hero is at this position
-			if hero, ok := gridLookup[pos]; ok {
-				// Show hero + tile: e.g., "dS" = dero on shop, "e?" = edrick on search tile
-				heroChar := unicode.ToLower([]rune(hero.GetName())[0])
-				fmt.Printf("%c%c", heroChar, tileChar)
-			} else {
-				// No hero - show tile only with space for alignment
-				fmt.Printf(" %c", tileChar)
-			}
-			fmt.Print(" ")
 		}
-		fmt.Println()
+
+		for y := range infra.GridSize {
+			for x := range infra.GridSize {
+				pos := infra.Position{X: x, Y: y}
+				tile := infra.GetTile(layer, pos)
+
+				// Get tile character
+				var tileChar rune
+				switch tile.Type {
+				case infra.ExitTile:
+					tileChar = 'X'
+				case infra.SearchTile:
+					tileChar = '?'
+				case infra.WarpTile:
+					tileChar = 'W'
+				case infra.LootShopTile:
+					if tile.LootValue == 0 {
+						tileChar = '$'
+					} else {
+						tileChar = 'S'
+					}
+				case infra.TimeTile:
+					if tile.LootValue > 0 {
+						tileChar = 'T' // Unused time tile
+					} else {
+						tileChar = 't' // Used time tile
+					}
+				case infra.EscalatorTile:
+					destTile := tile.EscalatorLink
+					if destTile.Layer > layerIdx {
+						tileChar = '^' // Up escalator
+					} else {
+						tileChar = 'v' // Down escalator
+					}
+				default:
+					tileChar = '.'
+				}
+
+				// Check if hero is at this position on this layer
+				if hero, ok := gridLookup[pos]; ok {
+					// Show hero + tile: e.g., "dS" = dero on shop, "e?" = edrick on search tile
+					heroChar := unicode.ToLower([]rune(hero.GetName())[0])
+					fmt.Printf("%c%c", heroChar, tileChar)
+				} else {
+					// No hero - show tile only with space for alignment
+					fmt.Printf(" %c", tileChar)
+				}
+				fmt.Print(" ")
+			}
+			fmt.Println()
+		}
 	}
 }
 
@@ -327,6 +343,10 @@ func (serv *GameServer) RunMovementTurn() {
 	if len(activeHeroes) > 0 {
 		// Try each hero in order until one successfully moves
 		for _, hero := range activeHeroes {
+			// Skip heroes who used a teleport action this round
+			if serv.usedTeleportThisRound[hero.GetHeroType()] {
+				continue
+			}
 			dir := serv.GetGameAgentWithHero(hero.GetHeroType()).GetMovementDir()
 			if dir != infra.NoDirection && serv.canMove(hero.GetPos(), dir, hero) {
 				hero.DoMovement(dir)
@@ -346,14 +366,17 @@ func (serv *GameServer) canMove(current infra.Position, dir infra.Direction, mov
 	if !ok {
 		return false
 	}
-	if !infra.IsRegionUnlockedAtPos(serv.mall, next) {
+	// Check region unlock status on the hero's current layer, not just layer 0
+	heroLayer := movingHero.GetLayer()
+	if !infra.IsRegionUnlockedAtPos(serv.env.Layers[heroLayer], next) {
 		return false
 	}
 
-	// Check if another hero is already at the target position
+	// Check if another hero is already at the target position on the same layer
 	for _, hero := range serv.heroes {
-		if hero.GetHeroType() != movingHero.GetHeroType() && !hero.HasExited() && hero.GetPos() == next {
-			return false // Position occupied by another hero
+		if hero.GetHeroType() != movingHero.GetHeroType() && !hero.HasExited() &&
+			hero.GetPos() == next && hero.GetLayer() == heroLayer {
+			return false // Position occupied by another hero on same layer
 		}
 	}
 
@@ -372,8 +395,24 @@ func (serv *GameServer) nextPosition(current infra.Position, dir infra.Direction
 	return next, true
 }
 
+// getHeroLayerAtPos returns the layer of a hero at the given position, or -1 if no hero is there
+func (serv *GameServer) getHeroLayerAtPos(pos infra.Position) int {
+	for _, h := range serv.heroes {
+		if !h.HasExited() && h.GetPos() == pos {
+			return h.GetLayer()
+		}
+	}
+	return -1
+}
+
+// might be worth making this something the agent keeps track of instead of game server
 func (serv *GameServer) ShouldSearch(pos infra.Position) bool {
-	tile := infra.GetTile(serv.mall, pos)
+	heroLayer := serv.getHeroLayerAtPos(pos)
+	if heroLayer < 0 || heroLayer >= len(serv.env.Layers) {
+		return false
+	}
+	heroMall := serv.env.Layers[heroLayer]
+	tile := infra.GetTile(heroMall, pos)
 
 	if tile.Type == infra.SearchTile {
 		region := tile.SearchLink
@@ -389,7 +428,9 @@ func (serv *GameServer) SearchThisTile(pos infra.Position) bool {
 		return false
 	}
 
-	tile := infra.GetTile(serv.mall, pos)
+	heroLayer := serv.getHeroLayerAtPos(pos)
+	heroMall := serv.env.Layers[heroLayer]
+	tile := infra.GetTile(heroMall, pos)
 	region := tile.SearchLink
 	region.Unlocked = true
 	return true
@@ -403,7 +444,9 @@ func (serv *GameServer) AssignSearchActions() {
 			continue
 		}
 		pos := hero.GetPos()
-		tile := infra.GetTile(serv.mall, pos)
+		layer := hero.GetLayer()
+		heroMall := serv.env.Layers[layer]
+		tile := infra.GetTile(heroMall, pos)
 		if serv.ShouldSearch(pos) {
 			ga.SetAction(infra.ExploreMall)
 		} else if tile.Type == infra.TimeTile { // Standing on a time tile
@@ -421,11 +464,11 @@ func (serv *GameServer) AssignSearchActions() {
 				ga.SetAction(infra.NoAction)
 			}
 		} else if tile.Type == infra.WarpTile { // Standing on a warp tile
-			if dst, ok := infra.GetWarpDestination(serv.mall, pos); ok {
+			if dst, ok := infra.GetWarpDestination(heroMall, pos); ok {
 				// Safety checks: unlocked dest, not occupied, energy for cost
 				cost := infra.ActionCost[infra.Warp]
-				if infra.IsRegionUnlockedAtPos(serv.mall, dst) &&
-					!serv.IsOccupied(dst) &&
+				if infra.IsRegionUnlockedAtPos(heroMall, dst) &&
+					!serv.IsOccupied(dst, hero.GetLayer()) &&
 					hero.GetEnergy() >= cost {
 
 					// Random decision (50% chance). Adjust as you like.
@@ -442,8 +485,17 @@ func (serv *GameServer) AssignSearchActions() {
 			} else {
 				ga.SetAction(infra.NoAction)
 			}
-
-			// ELSE: nothing special this turn
+		} else if tile.Type == infra.EscalatorTile { // Standing on an escalator tile
+			// Currently auto queue UseEscalator only if destination is available
+			destTile := tile.EscalatorLink
+			destRegion := destTile.ParentRegion
+			if !destRegion.Unlocked || serv.IsOccupied(destTile.Pos, destTile.Layer) {
+				fmt.Printf("[%s] escalator destination unavailable; not queuing use\n", hero.GetName())
+				ga.SetAction(infra.NoAction)
+			} else {
+				fmt.Printf("[%s] queued USE ESCALATOR at (%d,%d) -> L%d(%d,%d)\n", hero.GetName(), pos.X, pos.Y, destTile.Layer, destTile.Pos.X, destTile.Pos.Y)
+				ga.SetAction(infra.UseEscalator)
+			}
 		} else {
 			ga.SetAction(infra.NoAction)
 		}
@@ -461,27 +513,30 @@ func (serv *GameServer) RunActionTurn() {
 		switch ga.GetAction() {
 		case infra.ExploreMall:
 			pos := hero.GetPos()
-			region := infra.GetRegionAtPos(serv.mall, pos)
-			regionPos, regionFound := infra.GetRegionIndex(serv.mall, region)
+			layer := hero.GetLayer()
+			heroMall := serv.env.Layers[layer]
+			region := infra.GetRegionAtPos(heroMall, pos)
+			regionPos, regionFound := infra.GetRegionIndex(heroMall, region)
 			if !regionFound {
-				fmt.Println("Region not found in given Mall Layer during Explore Mall")
+				fmt.Printf("Region not found in Mall Layer %d during Explore Mall\n", layer)
 			}
 
-			tile := infra.GetTile(serv.mall, pos)
+			tile := infra.GetTile(heroMall, pos)
 			if tile.Type != infra.SearchTile {
-				fmt.Printf("[%s] attempted search at (%d,%d), but this is not a search tile!\n",
-					hero.GetName(), pos.X, pos.Y)
+				fmt.Printf("[%s] attempted search at layer %d (%d,%d), but this is not a search tile!\n",
+					hero.GetName(), layer, pos.X, pos.Y)
 			} else if serv.SearchThisTile(pos) {
-				fmt.Printf("[%s] searched at (%d,%d) and unlocked region (%d,%d)!\n",
-					hero.GetName(), pos.X, pos.Y, regionPos.X, regionPos.Y)
+				fmt.Printf("[%s] searched at layer %d (%d,%d) and unlocked region (%d,%d)!\n",
+					hero.GetName(), layer, pos.X, pos.Y, regionPos.X, regionPos.Y)
 			} else {
-				fmt.Printf("[%s] searched at (%d,%d) but the region was already unlocked.\n",
-					hero.GetName(), pos.X, pos.Y)
+				fmt.Printf("[%s] searched at layer %d (%d,%d) but the region was already unlocked.\n",
+					hero.GetName(), layer, pos.X, pos.Y)
 			}
 			ga.SetAction(infra.NoAction)
 		case infra.AddTime:
 			pos := hero.GetPos()
-			tile := infra.GetTile(serv.mall, pos)
+			layer := hero.GetLayer()
+			tile := infra.GetTile(serv.env.Layers[layer], pos)
 
 			if tile.Type != infra.TimeTile {
 				fmt.Printf("[%s] attempted to add time at (%d,%d), but this is not a time tile!\n",
@@ -505,6 +560,43 @@ func (serv *GameServer) RunActionTurn() {
 				}
 			}
 			ga.SetAction(infra.NoAction)
+		case infra.UseEscalator:
+			ga.SetAction(infra.NoAction)
+			pos := hero.GetPos()
+			srcLayer := hero.GetLayer()
+			// Validate tile is escalator on hero's current layer
+			srcMall := serv.env.Layers[srcLayer]
+			tile := infra.GetTile(srcMall, pos)
+			if tile.Type != infra.EscalatorTile {
+				fmt.Printf("[%s] attempted to use escalator at (%d,%d) but no escalator here\n", hero.GetName(), pos.X, pos.Y)
+				continue
+			}
+			destTile := tile.EscalatorLink
+			destMall := destTile.ParentRegion.ParentMall
+
+			if !infra.IsRegionUnlockedAtPos(destMall, destTile.Pos) {
+				fmt.Printf("[%s] attempted to use escalator to locked region at (%d,%d)\n", hero.GetName(), destTile.Pos.X, destTile.Pos.Y)
+				ga.SetAction(infra.NoAction)
+				continue
+			}
+			if serv.IsOccupied(destTile.Pos, destTile.Layer) {
+				fmt.Printf("[%s] attempted to use escalator to (%d,%d) on layer %d but destination occupied\n", hero.GetName(), destTile.Pos.X, destTile.Pos.Y, destTile.Layer)
+				ga.SetAction(infra.NoAction)
+				continue
+			}
+			// energy cost
+			cost := infra.ActionCost[infra.UseEscalator]
+			if hero.GetEnergy() < cost {
+				fmt.Printf("[%s] doesn't have energy to use escalator (need %d)\n", hero.GetName(), cost)
+				ga.SetAction(infra.NoAction)
+				continue
+			}
+
+			hero.AddEnergy(-cost)
+			hero.TeleportTo(destTile)
+			serv.usedTeleportThisRound[hero.GetHeroType()] = true
+			fmt.Printf("[%s] used escalator from layer %d (%d,%d) -> layer %d (%d,%d)\n", hero.GetName(), srcLayer, pos.X, pos.Y, destTile.Layer, destTile.Pos.X, destTile.Pos.Y)
+			ga.SetAction(infra.NoAction)
 		default:
 			ga.SetAction(infra.NoAction)
 		}
@@ -515,7 +607,8 @@ func (serv *GameServer) RunActionTurn() {
 func (serv *GameServer) CheckExitConditions() {
 	for _, hero := range serv.heroes {
 		pos := hero.GetPos()
-		tile := infra.GetTile(serv.mall, pos)
+		layer := hero.GetLayer()
+		tile := infra.GetTile(serv.env.Layers[layer], pos)
 		if !hero.HasExited() && tile.Type == infra.ExitTile {
 			hero.SetExited(true)
 			fmt.Printf("[%s] has reached an exit and exited!\n", hero.GetName())
@@ -527,8 +620,10 @@ func (serv *GameServer) CheckExitConditions() {
 func (serv *GameServer) CheckLootShopInteractions() {
 	for _, hero := range serv.heroes {
 		if !hero.HasExited() {
-			pos := hero.GetPos()
-			shopTile := infra.GetTile(serv.mall, pos)
+			heroPos := hero.GetPos()
+			heroLayer := hero.GetLayer()
+			heroMall := serv.env.Layers[heroLayer]
+			shopTile := infra.GetTile(heroMall, heroPos)
 
 			if shopTile.Type != infra.LootShopTile {
 				continue
@@ -536,9 +631,9 @@ func (serv *GameServer) CheckLootShopInteractions() {
 
 			lootValue := shopTile.LootValue
 			if lootValue == 0 {
-				fmt.Printf("[%s] found an empty shop at (%d,%d).\n", hero.GetName(), pos.X, pos.Y)
+				fmt.Printf("[%s] found an empty shop at (%d,%d).\n", hero.GetName(), shopTile.Pos.X, shopTile.Pos.Y)
 				if uga, ok := serv.GetGameAgentWithHero(hero.GetHeroType()).(*agents.UserGameAgent); ok {
-					uga.MarkShopLooted(pos)
+					uga.MarkShopLooted(heroPos)
 				}
 				continue
 			} else {
@@ -546,14 +641,14 @@ func (serv *GameServer) CheckLootShopInteractions() {
 				hero.AddEnergy(lootValue)
 				fmt.Printf("Before looting = %d\n", shopTile.LootValue)
 				shopTile.LootValue = 0 // Empty the shop after looting
-				newTile := infra.GetTile(serv.mall, pos)
+				newTile := infra.GetTile(heroMall, heroPos)
 				fmt.Printf("Tile looted! Now = %d\n", newTile.LootValue)
 			}
 			if uga, ok := serv.GetGameAgentWithHero(hero.GetHeroType()).(*agents.UserGameAgent); ok {
-				uga.MarkShopLooted(pos)
+				uga.MarkShopLooted(heroPos)
 			}
 			fmt.Printf("[%s] looted a shop at (%d,%d) for %d loot!\n",
-				hero.GetName(), pos.X, pos.Y, lootValue)
+				hero.GetName(), heroPos.X, heroPos.Y, lootValue)
 		}
 	}
 }
@@ -626,7 +721,7 @@ func (serv *GameServer) CheckWinCondition() bool {
 
 func (serv *GameServer) regenerateMall() {
 	serv.env = infra.CreateEnvironment()
-	serv.mall = serv.env.Layers[0]
+	serv.startMall = serv.env.Layers[0]
 }
 
 // Socket
@@ -666,8 +761,7 @@ func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
 		heroes:     make(map[hero.HeroType]hero.IHero),
 	}
 
-	serv.mall = serv.env.Layers[0]
-	serv.startPositions = computeCentralStartPositions()
+	serv.startMall = serv.env.Layers[0]
 
 	// set GameRunner to bind RunTurn to BaseServer
 	serv.SetGameRunner(serv)
@@ -677,28 +771,27 @@ func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
 		fmt.Fprintf(os.Stderr, "Socket init failed: %v\n", err)
 	}
 
-	startPositions := make([]infra.Position, len(serv.startPositions))
-	copy(startPositions, serv.startPositions)
+	startTiles := make([]*infra.Tile, len(serv.env.GetStartTiles()))
+	copy(startTiles, serv.env.GetStartTiles())
 	// Shuffle to assign heroes randomly among the four center tiles
-	rand.Shuffle(len(startPositions), func(i, j int) { startPositions[i], startPositions[j] = startPositions[j], startPositions[i] })
+	rand.Shuffle(len(startTiles), func(i, j int) { startTiles[i], startTiles[j] = startTiles[j], startTiles[i] })
 	names := [4]hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
 
 	for i := 0; i < infra.NumAgents; i++ {
-
-		pos := startPositions[i]
+		tile := startTiles[i]
 
 		// Initialise hero and agent
 		// Agent-hero assignment is redundant here
 		// Hero assignment is done in RunStartOfIteration
-		var hero hero.IHero = hero.GetBaseHero(pos, names[i])
+		var hero hero.IHero = hero.GetBaseHero(tile, names[i])
 		var ga agents.IGameAgent = agents.GetUserGameAgent(serv, hero, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
 		ga.SetHeroType(hero)
 		if uga, ok := ga.(*agents.UserGameAgent); ok {
 			// Heroes know all exits and shops from the start (they can see the mall layout)
-			for _, exitPos := range serv.mall.Exits {
+			for _, exitPos := range serv.startMall.Exits {
 				uga.AddKnownExit(exitPos)
 			}
-			for _, shopPos := range serv.mall.Shops {
+			for _, shopPos := range serv.startMall.Shops {
 				uga.AddKnownShop(shopPos)
 			}
 		}
@@ -723,33 +816,25 @@ func (serv *GameServer) GetGameAgentWithHero(heroType hero.HeroType) agents.IGam
 }
 
 func (serv *GameServer) IsShopLooted(pos infra.Position) bool {
-	tile := infra.GetTile(serv.mall, pos)
+	tile := infra.GetTile(serv.startMall, pos)
 	return tile.LootValue == 0
 }
 
 func (serv *GameServer) resetHeroesForNewGame() {
-	if len(serv.startPositions) == 0 {
-		serv.startPositions = computeCentralStartPositions()
-	}
-
-	shuffled := make([]infra.Position, len(serv.startPositions))
-	copy(shuffled, serv.startPositions)
-	rand.Shuffle(len(shuffled), func(i, j int) {
-		shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
-	})
+	startTiles := make([]*infra.Tile, len(serv.env.GetStartTiles()))
+	copy(startTiles, serv.env.GetStartTiles())
+	rand.Shuffle(len(startTiles), func(i, j int) { startTiles[i], startTiles[j] = startTiles[j], startTiles[i] })
 
 	heroOrder := []hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
-	posIdx := 0
-	for _, heroType := range heroOrder {
+	for posIdx, heroType := range heroOrder {
 		h := serv.heroes[heroType]
 		if h == nil {
 			continue
 		}
-		h.SetPos(shuffled[posIdx%len(shuffled)])
+		h.SetTile(startTiles[posIdx%len(startTiles)])
 		h.ResetEnergy()
 		h.ResetLoot()
 		h.SetExited(false)
-		posIdx++
 	}
 
 	for _, agent := range serv.GetAgentMap() {
@@ -757,26 +842,23 @@ func (serv *GameServer) resetHeroesForNewGame() {
 		agent.SetMovementDir(infra.NoDirection)
 		if uga, ok := agent.(*agents.UserGameAgent); ok {
 			uga.ResetPerGameMemory()
-			uga.ResetKnowledge(serv.mall.Exits, serv.mall.Shops)
+			uga.ResetKnowledge(serv.startMall.Exits, serv.startMall.Shops)
 		}
 	}
 }
 
-func computeCentralStartPositions() []infra.Position {
-	cx1, cx2 := infra.GridSize/2-1, infra.GridSize/2
-	cy1, cy2 := infra.GridSize/2-1, infra.GridSize/2
-	return []infra.Position{
-		{X: cx1, Y: cy1},
-		{X: cx1, Y: cy2},
-		{X: cx2, Y: cy2},
-		{X: cx2, Y: cy1},
-	}
-}
-
 // IsOccupied reports whether any non-exited hero occupies pos.
-func (serv *GameServer) IsOccupied(pos infra.Position) bool {
+// If layer is provided, checks only that layer; otherwise defaults to layer 0.
+func (serv *GameServer) IsOccupied(pos infra.Position, layer ...int) bool {
+	targetLayer := 0
+	if len(layer) > 0 {
+		targetLayer = layer[0]
+	}
 	for _, h := range serv.heroes {
-		if !h.HasExited() && h.GetPos() == pos {
+		if h.HasExited() || h.GetPos() != pos {
+			continue
+		}
+		if h.GetLayer() == targetLayer {
 			return true
 		}
 	}
