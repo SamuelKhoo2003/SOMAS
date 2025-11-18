@@ -50,13 +50,13 @@ type Region struct {
 // Concatenation of tile regions to form a single layer mall
 type Mall struct {
 	Regions        [MallSize][MallSize]*Region
-	Exits          []Position
-	Shops          []Position
-	SearchTiles    []Position
-	TimeTiles      []Position
-	WarpTiles      []Position
-	EscalatorTiles []Position
-	LayerNum       int
+	ExitTiles      []*Tile
+	ShopTiles      []*Tile
+	SearchTiles    []*Tile
+	TimeTiles      []*Tile
+	WarpTiles      []*Tile
+	EscalatorTiles []*Tile
+	Layer          int
 }
 
 // Environment represents the game environment

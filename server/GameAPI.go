@@ -68,8 +68,8 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 			row := make([]JSONTile, infra.GridSize)
 			for x := 0; x < infra.GridSize; x++ {
 				pos := infra.Position{X: x, Y: y}
-				tile := infra.GetTile(m, pos)
-				locked := !infra.IsRegionUnlockedAtPos(m, pos)
+				tile := m.GetTile(pos)
+				locked := !tile.ParentRegion.Unlocked
 
 				if hero, ok := gridLookup[pos]; ok {
 					heroChar := []rune(hero.GetName())[0]
@@ -93,7 +93,6 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 					if tile.Type == infra.EscalatorTile {
 						destTile := tile.EscalatorLink
 						destLayer := destTile.Layer
-						destPos := destTile.Pos
 						// Set direction based on destination layer
 						switch {
 						case destLayer > li:
@@ -104,14 +103,7 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 							jt.EscalatorDir = 0
 						}
 
-						// Check if escalator destination is unavailable and set Locked accordingly
-						if destLayer < 0 || destLayer >= len(serv.env.Layers) {
-							jt.Locked = true
-						} else if !infra.IsRegionUnlockedAtPos(serv.env.Layers[destLayer], destPos) {
-							jt.Locked = true
-						} else if serv.IsOccupied(destPos, destLayer) {
-							jt.Locked = true
-						}
+						jt.Locked = !tile.ParentRegion.Unlocked
 					}
 					row[x] = jt
 				}

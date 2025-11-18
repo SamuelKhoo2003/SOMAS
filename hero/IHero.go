@@ -9,10 +9,10 @@ type IHero interface {
 
 	GetHeroType() HeroType
 
-	GetPos() infra.Position
-	SetPos(pos infra.Position)
-
+	GetTile() *infra.Tile
 	SetTile(newTile *infra.Tile)
+
+	GetPos() infra.Position
 
 	GetLayer() int
 

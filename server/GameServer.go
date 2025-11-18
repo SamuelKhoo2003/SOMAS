@@ -239,7 +239,7 @@ func (serv *GameServer) PrintGrid() {
 		for y := range infra.GridSize {
 			for x := range infra.GridSize {
 				pos := infra.Position{X: x, Y: y}
-				tile := infra.GetTile(layer, pos)
+				tile := layer.GetTile(pos)
 
 				// Get tile character
 				var tileChar rune
@@ -343,15 +343,16 @@ func (serv *GameServer) RunMovementTurn() {
 	if len(activeHeroes) > 0 {
 		// Try each hero in order until one successfully moves
 		for _, hero := range activeHeroes {
+			heroPos := hero.GetPos()
 			// Skip heroes who used a teleport action this round
 			if serv.usedTeleportThisRound[hero.GetHeroType()] {
 				continue
 			}
 			dir := serv.GetGameAgentWithHero(hero.GetHeroType()).GetMovementDir()
-			if dir != infra.NoDirection && serv.canMove(hero.GetPos(), dir, hero) {
+			if dir != infra.NoDirection && serv.canMove(heroPos, dir, hero) {
 				hero.DoMovement(dir)
 				fmt.Printf("[%s] moved %v to (%d,%d)\n",
-					hero.GetName(), dir, hero.GetPos().X, hero.GetPos().Y)
+					hero.GetName(), dir, heroPos.X, heroPos.Y)
 				break // Only one hero moves per turn
 			}
 		}
@@ -367,15 +368,17 @@ func (serv *GameServer) canMove(current infra.Position, dir infra.Direction, mov
 		return false
 	}
 	// Check region unlock status on the hero's current layer, not just layer 0
+	heroTile := movingHero.GetTile()
 	heroLayer := movingHero.GetLayer()
-	if !infra.IsRegionUnlockedAtPos(serv.env.Layers[heroLayer], next) {
+	if !heroTile.ParentRegion.Unlocked {
 		return false
 	}
 
 	// Check if another hero is already at the target position on the same layer
 	for _, hero := range serv.heroes {
+		heroPos := hero.GetPos()
 		if hero.GetHeroType() != movingHero.GetHeroType() && !hero.HasExited() &&
-			hero.GetPos() == next && hero.GetLayer() == heroLayer {
+			heroPos == next && hero.GetLayer() == heroLayer {
 			return false // Position occupied by another hero on same layer
 		}
 	}
@@ -395,44 +398,23 @@ func (serv *GameServer) nextPosition(current infra.Position, dir infra.Direction
 	return next, true
 }
 
-// getHeroLayerAtPos returns the layer of a hero at the given position, or -1 if no hero is there
-func (serv *GameServer) getHeroLayerAtPos(pos infra.Position) int {
-	for _, h := range serv.heroes {
-		if !h.HasExited() && h.GetPos() == pos {
-			return h.GetLayer()
-		}
-	}
-	return -1
-}
-
 // might be worth making this something the agent keeps track of instead of game server
-func (serv *GameServer) ShouldSearch(pos infra.Position) bool {
-	heroLayer := serv.getHeroLayerAtPos(pos)
-	if heroLayer < 0 || heroLayer >= len(serv.env.Layers) {
-		return false
-	}
-	heroMall := serv.env.Layers[heroLayer]
-	tile := infra.GetTile(heroMall, pos)
-
+func (serv *GameServer) ShouldSearch(tile *infra.Tile) bool {
 	if tile.Type == infra.SearchTile {
 		region := tile.SearchLink
-		if !region.Unlocked {
+		if region != nil && !region.Unlocked {
 			return true
 		}
 	}
 	return false
 }
 
-func (serv *GameServer) SearchThisTile(pos infra.Position) bool {
-	if !serv.ShouldSearch(pos) {
+func (serv *GameServer) SearchThisTile(tile *infra.Tile) bool {
+	if !serv.ShouldSearch(tile) {
 		return false
 	}
-
-	heroLayer := serv.getHeroLayerAtPos(pos)
-	heroMall := serv.env.Layers[heroLayer]
-	tile := infra.GetTile(heroMall, pos)
-	region := tile.SearchLink
-	region.Unlocked = true
+	newRegion := tile.SearchLink
+	newRegion.Unlocked = true
 	return true
 }
 
@@ -443,11 +425,9 @@ func (serv *GameServer) AssignSearchActions() {
 		if hero.HasExited() {
 			continue
 		}
-		pos := hero.GetPos()
-		layer := hero.GetLayer()
-		heroMall := serv.env.Layers[layer]
-		tile := infra.GetTile(heroMall, pos)
-		if serv.ShouldSearch(pos) {
+		tile := hero.GetTile()
+		pos := tile.Pos
+		if serv.ShouldSearch(tile) {
 			ga.SetAction(infra.ExploreMall)
 		} else if tile.Type == infra.TimeTile { // Standing on a time tile
 			// Check if the tile is still available (not used) and hero has enough energy
@@ -463,23 +443,17 @@ func (serv *GameServer) AssignSearchActions() {
 					hero.GetName(), pos.X, pos.Y, cost, hero.GetEnergy())
 				ga.SetAction(infra.NoAction)
 			}
-		} else if tile.Type == infra.WarpTile { // Standing on a warp tile
-			if dst, ok := infra.GetWarpDestination(heroMall, pos); ok {
-				// Safety checks: unlocked dest, not occupied, energy for cost
-				cost := infra.ActionCost[infra.Warp]
-				if infra.IsRegionUnlockedAtPos(heroMall, dst) &&
-					!serv.IsOccupied(dst, hero.GetLayer()) &&
-					hero.GetEnergy() >= cost {
-
-					// Random decision (50% chance). Adjust as you like.
-					if rand.Intn(2) == 0 {
-						fmt.Printf("[%s] queued WARP at (%d,%d) -> %v\n", hero.GetName(), pos.X, pos.Y, dst)
-						ga.SetAction(infra.Warp)
-					} else {
-						fmt.Printf("[%s] decided NOT to warp at (%d,%d)\n", hero.GetName(), pos.X, pos.Y)
-						ga.SetAction(infra.NoAction)
-					}
+		} else if tile.Type == infra.WarpTile && tile.WarpLink != nil { // Standing on a warp tile
+			// Safety checks: unlocked dest, not occupied, energy for cost
+			cost := infra.ActionCost[infra.Warp]
+			if tile.ParentRegion.Unlocked && !serv.IsOccupied(tile) && hero.GetEnergy() >= cost {
+				// Random decision (50% chance). Adjust as you like.
+				if rand.Intn(2) == 0 {
+					destPos := tile.WarpLink.Pos
+					fmt.Printf("[%s] queued WARP at (%d,%d) -> (%d,%d)\n", hero.GetName(), pos.X, pos.Y, destPos.X, destPos.Y)
+					ga.SetAction(infra.Warp)
 				} else {
+					fmt.Printf("[%s] decided NOT to warp at (%d,%d)\n", hero.GetName(), pos.X, pos.Y)
 					ga.SetAction(infra.NoAction)
 				}
 			} else {
@@ -488,8 +462,7 @@ func (serv *GameServer) AssignSearchActions() {
 		} else if tile.Type == infra.EscalatorTile { // Standing on an escalator tile
 			// Currently auto queue UseEscalator only if destination is available
 			destTile := tile.EscalatorLink
-			destRegion := destTile.ParentRegion
-			if !destRegion.Unlocked || serv.IsOccupied(destTile.Pos, destTile.Layer) {
+			if !destTile.ParentRegion.Unlocked || serv.IsOccupied(destTile) {
 				fmt.Printf("[%s] escalator destination unavailable; not queuing use\n", hero.GetName())
 				ga.SetAction(infra.NoAction)
 			} else {
@@ -505,39 +478,27 @@ func (serv *GameServer) AssignSearchActions() {
 // RunActionTurn executes queued actions (currently search and add time) at the beginning of each turn.
 func (serv *GameServer) RunActionTurn() {
 	for _, ga := range serv.GetAgentMap() {
+		ga.SetAction(infra.NoAction)
 		hero := serv.heroes[ga.GetHeroType()]
+		tile := hero.GetTile()
+		pos := tile.Pos
 		if hero.HasExited() {
-			ga.SetAction(infra.NoAction)
 			continue
 		}
 		switch ga.GetAction() {
 		case infra.ExploreMall:
-			pos := hero.GetPos()
-			layer := hero.GetLayer()
-			heroMall := serv.env.Layers[layer]
-			region := infra.GetRegionAtPos(heroMall, pos)
-			regionPos, regionFound := infra.GetRegionIndex(heroMall, region)
-			if !regionFound {
-				fmt.Printf("Region not found in Mall Layer %d during Explore Mall\n", layer)
-			}
-
-			tile := infra.GetTile(heroMall, pos)
+			region := tile.ParentRegion
 			if tile.Type != infra.SearchTile {
 				fmt.Printf("[%s] attempted search at layer %d (%d,%d), but this is not a search tile!\n",
-					hero.GetName(), layer, pos.X, pos.Y)
-			} else if serv.SearchThisTile(pos) {
+					hero.GetName(), tile.Layer, pos.X, pos.Y)
+			} else if serv.SearchThisTile(tile) {
 				fmt.Printf("[%s] searched at layer %d (%d,%d) and unlocked region (%d,%d)!\n",
-					hero.GetName(), layer, pos.X, pos.Y, regionPos.X, regionPos.Y)
+					hero.GetName(), tile.Layer, pos.X, pos.Y, region.Pos.X, region.Pos.Y)
 			} else {
 				fmt.Printf("[%s] searched at layer %d (%d,%d) but the region was already unlocked.\n",
-					hero.GetName(), layer, pos.X, pos.Y)
+					hero.GetName(), tile.Layer, pos.X, pos.Y)
 			}
-			ga.SetAction(infra.NoAction)
 		case infra.AddTime:
-			pos := hero.GetPos()
-			layer := hero.GetLayer()
-			tile := infra.GetTile(serv.env.Layers[layer], pos)
-
 			if tile.Type != infra.TimeTile {
 				fmt.Printf("[%s] attempted to add time at (%d,%d), but this is not a time tile!\n",
 					hero.GetName(), pos.X, pos.Y)
@@ -559,46 +520,31 @@ func (serv *GameServer) RunActionTurn() {
 						hero.GetName(), pos.X, pos.Y, cost, hero.GetEnergy())
 				}
 			}
-			ga.SetAction(infra.NoAction)
 		case infra.UseEscalator:
-			ga.SetAction(infra.NoAction)
-			pos := hero.GetPos()
-			srcLayer := hero.GetLayer()
-			// Validate tile is escalator on hero's current layer
-			srcMall := serv.env.Layers[srcLayer]
-			tile := infra.GetTile(srcMall, pos)
 			if tile.Type != infra.EscalatorTile {
 				fmt.Printf("[%s] attempted to use escalator at (%d,%d) but no escalator here\n", hero.GetName(), pos.X, pos.Y)
 				continue
 			}
 			destTile := tile.EscalatorLink
-			destMall := destTile.ParentRegion.ParentMall
-
-			if !infra.IsRegionUnlockedAtPos(destMall, destTile.Pos) {
+			if !destTile.ParentRegion.Unlocked {
 				fmt.Printf("[%s] attempted to use escalator to locked region at (%d,%d)\n", hero.GetName(), destTile.Pos.X, destTile.Pos.Y)
-				ga.SetAction(infra.NoAction)
 				continue
 			}
-			if serv.IsOccupied(destTile.Pos, destTile.Layer) {
+			if serv.IsOccupied(destTile) {
 				fmt.Printf("[%s] attempted to use escalator to (%d,%d) on layer %d but destination occupied\n", hero.GetName(), destTile.Pos.X, destTile.Pos.Y, destTile.Layer)
-				ga.SetAction(infra.NoAction)
 				continue
 			}
 			// energy cost
 			cost := infra.ActionCost[infra.UseEscalator]
 			if hero.GetEnergy() < cost {
 				fmt.Printf("[%s] doesn't have energy to use escalator (need %d)\n", hero.GetName(), cost)
-				ga.SetAction(infra.NoAction)
 				continue
 			}
 
 			hero.AddEnergy(-cost)
 			hero.TeleportTo(destTile)
 			serv.usedTeleportThisRound[hero.GetHeroType()] = true
-			fmt.Printf("[%s] used escalator from layer %d (%d,%d) -> layer %d (%d,%d)\n", hero.GetName(), srcLayer, pos.X, pos.Y, destTile.Layer, destTile.Pos.X, destTile.Pos.Y)
-			ga.SetAction(infra.NoAction)
-		default:
-			ga.SetAction(infra.NoAction)
+			fmt.Printf("[%s] used escalator from layer %d (%d,%d) -> layer %d (%d,%d)\n", hero.GetName(), tile.Layer, pos.X, pos.Y, destTile.Layer, destTile.Pos.X, destTile.Pos.Y)
 		}
 	}
 }
@@ -606,9 +552,7 @@ func (serv *GameServer) RunActionTurn() {
 // Check if heroes are on exit tiles and mark them as exited
 func (serv *GameServer) CheckExitConditions() {
 	for _, hero := range serv.heroes {
-		pos := hero.GetPos()
-		layer := hero.GetLayer()
-		tile := infra.GetTile(serv.env.Layers[layer], pos)
+		tile := hero.GetTile()
 		if !hero.HasExited() && tile.Type == infra.ExitTile {
 			hero.SetExited(true)
 			fmt.Printf("[%s] has reached an exit and exited!\n", hero.GetName())
@@ -620,10 +564,8 @@ func (serv *GameServer) CheckExitConditions() {
 func (serv *GameServer) CheckLootShopInteractions() {
 	for _, hero := range serv.heroes {
 		if !hero.HasExited() {
+			shopTile := hero.GetTile()
 			heroPos := hero.GetPos()
-			heroLayer := hero.GetLayer()
-			heroMall := serv.env.Layers[heroLayer]
-			shopTile := infra.GetTile(heroMall, heroPos)
 
 			if shopTile.Type != infra.LootShopTile {
 				continue
@@ -631,21 +573,14 @@ func (serv *GameServer) CheckLootShopInteractions() {
 
 			lootValue := shopTile.LootValue
 			if lootValue == 0 {
-				fmt.Printf("[%s] found an empty shop at (%d,%d).\n", hero.GetName(), shopTile.Pos.X, shopTile.Pos.Y)
-				if uga, ok := serv.GetGameAgentWithHero(hero.GetHeroType()).(*agents.UserGameAgent); ok {
-					uga.MarkShopLooted(heroPos)
-				}
+				fmt.Printf("[%s] found an empty shop at (%d,%d).\n", hero.GetName(), heroPos.X, heroPos.Y)
 				continue
 			} else {
 				hero.AddLoot(lootValue)
 				hero.AddEnergy(lootValue)
 				fmt.Printf("Before looting = %d\n", shopTile.LootValue)
 				shopTile.LootValue = 0 // Empty the shop after looting
-				newTile := infra.GetTile(heroMall, heroPos)
-				fmt.Printf("Tile looted! Now = %d\n", newTile.LootValue)
-			}
-			if uga, ok := serv.GetGameAgentWithHero(hero.GetHeroType()).(*agents.UserGameAgent); ok {
-				uga.MarkShopLooted(heroPos)
+				fmt.Printf("Tile looted! Now = %d\n", shopTile.LootValue)
 			}
 			fmt.Printf("[%s] looted a shop at (%d,%d) for %d loot!\n",
 				hero.GetName(), heroPos.X, heroPos.Y, lootValue)
@@ -691,9 +626,6 @@ func (serv *GameServer) ShareInformationBetweenAgents() {
 			// Share shops
 			for _, shop := range uga1.KnownShops {
 				uga2.AddKnownShop(shop)
-				if uga1.IsShopKnownLooted(shop) {
-					uga2.MarkShopLooted(shop)
-				}
 			}
 		}
 	}
@@ -788,11 +720,11 @@ func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
 		ga.SetHeroType(hero)
 		if uga, ok := ga.(*agents.UserGameAgent); ok {
 			// Heroes know all exits and shops from the start (they can see the mall layout)
-			for _, exitPos := range serv.startMall.Exits {
-				uga.AddKnownExit(exitPos)
+			for _, exitTile := range serv.startMall.ExitTiles {
+				uga.AddKnownExit(exitTile)
 			}
-			for _, shopPos := range serv.startMall.Shops {
-				uga.AddKnownShop(shopPos)
+			for _, shopTile := range serv.startMall.ExitTiles {
+				uga.AddKnownShop(shopTile)
 			}
 		}
 
@@ -816,7 +748,7 @@ func (serv *GameServer) GetGameAgentWithHero(heroType hero.HeroType) agents.IGam
 }
 
 func (serv *GameServer) IsShopLooted(pos infra.Position) bool {
-	tile := infra.GetTile(serv.startMall, pos)
+	tile := serv.startMall.GetTile(pos)
 	return tile.LootValue == 0
 }
 
@@ -842,23 +774,15 @@ func (serv *GameServer) resetHeroesForNewGame() {
 		agent.SetMovementDir(infra.NoDirection)
 		if uga, ok := agent.(*agents.UserGameAgent); ok {
 			uga.ResetPerGameMemory()
-			uga.ResetKnowledge(serv.startMall.Exits, serv.startMall.Shops)
+			uga.ResetKnowledge(serv.startMall.ExitTiles, serv.startMall.ShopTiles)
 		}
 	}
 }
 
-// IsOccupied reports whether any non-exited hero occupies pos.
-// If layer is provided, checks only that layer; otherwise defaults to layer 0.
-func (serv *GameServer) IsOccupied(pos infra.Position, layer ...int) bool {
-	targetLayer := 0
-	if len(layer) > 0 {
-		targetLayer = layer[0]
-	}
-	for _, h := range serv.heroes {
-		if h.HasExited() || h.GetPos() != pos {
-			continue
-		}
-		if h.GetLayer() == targetLayer {
+// IsOccupied reports whether any non-exited hero occupies tile.
+func (serv *GameServer) IsOccupied(tile *infra.Tile) bool {
+	for _, hero := range serv.heroes {
+		if !hero.HasExited() && hero.GetTile() == tile {
 			return true
 		}
 	}

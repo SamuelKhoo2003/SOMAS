@@ -12,18 +12,16 @@ type BaseHero struct {
 	hasExitedFlag bool
 }
 
-func (h *BaseHero) GetPos() infra.Position {
-	return h.tile.Pos
-}
-
-func (h *BaseHero) SetPos(pos infra.Position) {
-	mall := h.tile.ParentRegion.ParentMall
-	newTile := infra.GetTile(mall, pos)
-	h.tile = newTile
+func (h *BaseHero) GetTile() *infra.Tile {
+	return h.tile
 }
 
 func (h *BaseHero) SetTile(newTile *infra.Tile) {
 	h.tile = newTile
+}
+
+func (h *BaseHero) GetPos() infra.Position {
+	return h.tile.Pos
 }
 
 func (h *BaseHero) GetLayer() int {
@@ -96,11 +94,11 @@ func (h *BaseHero) DoMovement(movementDir infra.Direction) {
 			Y: h.tile.Pos.Y + delta.Y,
 		}
 
-		// wrap around grid (Pac-Man style)
-		newPos.X = (newPos.X + infra.GridSize) % infra.GridSize
-		newPos.Y = (newPos.Y + infra.GridSize) % infra.GridSize
+		// Bound movement to grid
+		newPos.X = min(max(newPos.X, 0), infra.GridSize)
+		newPos.Y = min(max(newPos.Y, 0), infra.GridSize)
 
-		newTile := infra.GetTile(mall, newPos)
+		newTile := mall.GetTile(newPos)
 		h.tile = newTile
 
 		h.energy--
