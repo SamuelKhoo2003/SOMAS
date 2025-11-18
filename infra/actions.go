@@ -25,8 +25,8 @@ var Movement = map[Direction]Position{
 var MovementName = map[Direction]string{
 	North:       "North",
 	South:       "South",
-	East:        "East\t",
-	West:        "West\t",
+	East:        "East",
+	West:        "West",
 	NoDirection: "No Direction",
 }
 
@@ -59,7 +59,7 @@ var ActionCost = map[Action]int{
 var ActionName = map[Action]string{
 	ExploreMall:  "Explore Mall",
 	UseEscalator: "Use Escalator",
-	Warp:         "Warp \t",
+	Warp:         "Warp",
 	AddTime:      "Add Time",
 	MoveNorth:    "Move North",
 	MoveSouth:    "Move South",

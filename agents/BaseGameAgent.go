@@ -36,6 +36,15 @@ type BaseGameAgent struct {
 	Name        string
 	Role        Role
 
+	// 2 assigned actions at start of Phase 3
+	AssignedActions []infra.Action
+
+	// TODO: Implement these placeholder attributes
+	// Rename and rewrite if doesn't match required logic
+	// ValidActions []infra.Action 			// array of 8 actions, with boolean values indicating valid actions to take this turn, updated start of every turn by the server
+	// ActionExecutedThisTurn infra.Action 	// stores resulting action executed for this round (after voting and refuse/accept)
+	// Refuse bool 							// boolean field to store agent accept/refuse status
+
 	// For phase 1 and 2
 	VotingRules string
 
@@ -86,6 +95,17 @@ type BaseGameAgent struct {
 	LootedShopMemory map[infra.Position]bool
 	TargetExit       *infra.Position // Current target exit
 	TargetShop       *infra.Position // Current target shop (if energy low)
+}
+
+func (bga *BaseGameAgent) SetAssignedActions(actions []infra.Action) {
+	bga.AssignedActions = actions
+}
+
+func (bga *BaseGameAgent) GetAssignedActions() []infra.Action {
+	if bga.AssignedActions == nil {
+		return []infra.Action{}
+	}
+	return bga.AssignedActions
 }
 
 func (bga *BaseGameAgent) GetRequestRoundProposalsMessage() *RequestRoundProposalsMessage {
@@ -221,6 +241,7 @@ func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name stri
 		BaseAgent:                 agent.CreateBaseAgent(funcs),
 		Name:                      name,
 		Role:                      role,
+		AssignedActions:           []infra.Action{},
 		ChairCountMap:             make(map[string]int),
 		ChairCountVoteReplies:     0,
 		ChairCountNumAgents:       0,
@@ -252,6 +273,14 @@ func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name stri
 
 // SERVER INVOKES THIS EVERY ROUND, PASSES GAME STATE IN HERE SO AGENTS CAN DECIDE
 func (bga *BaseGameAgent) StartRound() {
+	// Debug: Print assigned actions
+	if bga.hero != nil && len(bga.AssignedActions) > 0 {
+		actionNames := make([]string, len(bga.AssignedActions))
+		for i, a := range bga.AssignedActions {
+			actionNames[i] = infra.ActionName[a]
+		}
+		fmt.Printf("[%s] (%s) assigned actions: %v\n", bga.hero.GetName(), bga.Name, actionNames)
+	}
 
 	switch bga.Role {
 	case ControllerLeaderRole:

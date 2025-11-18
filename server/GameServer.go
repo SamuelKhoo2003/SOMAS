@@ -94,21 +94,101 @@ func (serv *GameServer) prepareNewGame(iterationIdx, gameIdx int) {
 	serv.roundsRemaining = infra.DefaultTimerRounds
 	serv.timerActive = true
 	fmt.Printf("Timer initialized: %d rounds remaining\n", serv.roundsRemaining)
+
+	// Assign heroes and actions at the start of Phase 3
+	serv.assignHeroes()
+	serv.assignActions()
+}
+
+// Shuffles and assigns a hero to each agent at the start of Phase 3
+func (serv *GameServer) assignHeroes() {
+	fmt.Printf("----------------------\n")
+	fmt.Printf("=== START HERO REASSIGNMENTS ===\n")
+	fmt.Printf("----------------------\n")
+
+	// Shuffle hero assignments
+	allAgents := serv.GetAgentMap() // Get all agents (fixed throughout the game)
+	heroTypes := []hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
+	rand.Shuffle(len(heroTypes), func(i, j int) {
+		heroTypes[i], heroTypes[j] = heroTypes[j], heroTypes[i]
+	})
+
+	// Reassign shuffled heroes to fixed agents
+	i := 0
+	for _, agent := range allAgents {
+		// TODO: Remove type assertion after moving `SetHero` from UserGameAgent to BaseGameAgent
+		if uga, ok := agent.(*agents.UserGameAgent); ok {
+			oldHero := serv.heroes[uga.GetHeroType()]
+			newHero := serv.heroes[heroTypes[i]]
+			uga.SetHero(newHero)
+			fmt.Printf("[%s]: %s -> %s\n", agent.GetName(), oldHero.GetName(), newHero.GetName())
+			i++
+		}
+	}
+	fmt.Printf("----------------------\n")
+	fmt.Printf("=== HERO REASSIGNMENTS COMPLETE ===\n")
+	fmt.Printf("----------------------\n")
+}
+
+// Shuffles and assigns 2 actions to each agent at the start of Phase 3
+func (serv *GameServer) assignActions() {
+	fmt.Printf("=== START ACTION REASSIGNMENTS (2 per agent) ===\n")
+	fmt.Printf("----------------------\n")
+
+	actions := []infra.Action{
+		infra.ExploreMall,
+		infra.UseEscalator,
+		infra.Warp,
+		infra.AddTime,
+		infra.MoveNorth,
+		infra.MoveSouth,
+		infra.MoveEast,
+		infra.MoveWest,
+	}
+	rand.Shuffle(len(actions), func(i, j int) {
+		actions[i], actions[j] = actions[j], actions[i]
+	})
+
+	// Assign 2 actions per agent
+	allAgents := serv.GetAgentMap()
+	j := 0
+	for _, agent := range allAgents {
+		assignedActions := actions[j*2 : j*2+2]
+		agent.SetAssignedActions(assignedActions)
+
+		actionNames := make([]string, len(assignedActions))
+		for i, a := range assignedActions {
+			actionNames[i] = infra.ActionName[a]
+		}
+		heroName := serv.heroes[agent.GetHeroType()].GetName()
+		fmt.Printf("[%s] (%s): %v\n", heroName, agent.GetName(), actionNames)
+		j++
+	}
+
+	fmt.Printf("----------------------\n")
+	fmt.Printf("=== ACTION ASSIGNMENTS COMPLETE ===\n")
+	fmt.Printf("----------------------\n")
 }
 
 // This function executes Phase 3 of a iteration, where each call of runRound happens at
 func (serv *GameServer) runRound() {
 	// Clear teleport action tracking for this round
 	serv.usedTeleportThisRound = make(map[hero.HeroType]bool)
+	// ====================================================================================
+	// TODO: replace these two functions with one function i.e. RunAction()
+	// Idea: this function takes the result from voting (i.e. a string array of hero name, action),
+	// loop through all 4 agents, finds the agent that the voted action belongs to,
+	// calls that agent's refuse algo function, executes the action if accept and etc if refuse
 
 	// Execute any pending actions from the previous round (e.g. search tiles)
 	serv.RunActionTurn()
-
 	// This function should invoke all agents and make them decide on a movement direction / action
 	serv.RunMovementTurn()
+	// ====================================================================================
 
 	// After movement, determine whether anyone should queue a search action for next round
-	serv.AssignSearchActions()
+	// This function is only for MVP visualisation
+	serv.AssignSearchActions() // TODO: to be removed
 
 	// Check for loot shop interactions
 	serv.CheckLootShopInteractions()
@@ -177,27 +257,6 @@ func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 	for _, ag := range agentMap {
 		ag.StartPhase2()
 	}
-
-	// Shuffle hero assignements
-	allAgents := serv.GetAgentMap() // Get all agents (fixed thruout the game)
-	heroTypes := []hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
-	rand.Shuffle(len(heroTypes), func(i, j int) {
-		heroTypes[i], heroTypes[j] = heroTypes[j], heroTypes[i]
-	})
-
-	// Reassign shuffled heroes to fixed agents
-	fmt.Println("=== HERO REASSIGNMENTS ===")
-	i := 0
-	for _, agent := range allAgents {
-		if uga, ok := agent.(*agents.UserGameAgent); ok {
-			oldHero := serv.heroes[uga.GetHeroType()]
-			newHero := serv.heroes[heroTypes[i]]
-			uga.SetHero(newHero)
-			fmt.Printf("Agent #%d: %s -> %s\n", i+1, oldHero.GetName(), newHero.GetName())
-			i++
-		}
-	}
-	fmt.Println("=== REASSIGNMENTS COMPLETE ===")
 
 	// Reset heroes
 	for _, hero := range serv.heroes {

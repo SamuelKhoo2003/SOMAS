@@ -13,10 +13,12 @@ import (
 // ... and add 'user specific' fields
 type UserGameAgent struct {
 	*BaseGameAgent
+
+	// TODO: Remove these 3 fields
+	// Already defined in BaseGameAgent, should not exist in UserGameAgent
 	hero        hero.IHero
 	MovementDir infra.Direction
 	Action      infra.Action
-
 	// Memory and strategy
 	KnownExits []*infra.Tile // Known exit positions
 	KnownShops []*infra.Tile // Known shop positions (all shops)
@@ -24,22 +26,27 @@ type UserGameAgent struct {
 	TargetShop *infra.Tile   // Current target shop (if energy low)
 }
 
+// TODO: move to BaseGameAgent
 func (uga *UserGameAgent) SetAction(action infra.Action) {
 	uga.Action = action
 }
 
+// TODO: move to BaseGameAgent
 func (uga *UserGameAgent) GetAction() infra.Action {
 	return uga.Action
 }
 
+// TODO: move to BaseGameAgent
 func (uga *UserGameAgent) SetMovementDir(direction infra.Direction) {
 	uga.MovementDir = direction
 }
 
+// TODO: move to BaseGameAgent
 func (uga *UserGameAgent) GetMovementDir() infra.Direction {
 	return uga.MovementDir
 }
 
+// TODO: move to BaseGameAgent
 func (uga *UserGameAgent) DoAction() {
 	// MVP: Actions are disabled (explore mall is not used)
 	// No action execution needed
@@ -187,6 +194,7 @@ func (uga *UserGameAgent) tileDirection(target *infra.Tile) infra.Direction {
 	}
 }
 
+// Helper
 func abs(x int) int {
 	if x < 0 {
 		return -x
@@ -247,22 +255,29 @@ func (uga *UserGameAgent) DoMessaging() {
 	uga.SignalMessagingComplete()
 }
 
+// TODO: Remove, already exists in BaseGameAgent
 func (uga *UserGameAgent) GetHeroType() hero.HeroType {
 	return uga.hero.GetHeroType()
 }
 
+// TODO: Remove, refactor to use `SetHeroType` instead
 // SetHero updates the hero assigned to this agent
 func (uga *UserGameAgent) SetHero(newHero hero.IHero) {
+	// TODO: Only need to update BaseGameAgent's hero field after moving to BaseGameAgent
 	uga.hero = newHero
+	uga.BaseGameAgent.hero = newHero // Tmp bugfix: also update BaseGameAgent's hero field
 }
 
 // constructor for UserGameAgent
 func GetUserGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], hero_ hero.IHero, name string, role Role) *UserGameAgent {
 	return &UserGameAgent{
 		BaseGameAgent: GetBaseGameAgent(funcs, name, role),
+
+		// TODO: Remove, already declared in BaseGameAgent
 		hero:          hero_,
 		MovementDir:   infra.NoDirection,
 		Action:        infra.NoAction,
+		
 		KnownExits:    []*infra.Tile{},
 		KnownShops:    []*infra.Tile{},
 		TargetExit:    nil,
@@ -270,12 +285,14 @@ func GetUserGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], hero_ her
 	}
 }
 
+// TODO: move to BaseGameAgent
 // ResetPerGameMemory clears round-specific targets and looted shop assumptions between games.
 func (uga *UserGameAgent) ResetPerGameMemory() {
 	uga.TargetExit = nil
 	uga.TargetShop = nil
 }
 
+// TODO: move to BaseGameAgent
 // ResetKnowledge replaces the agent's view of exits and shops to match a freshly generated mall layout.
 func (uga *UserGameAgent) ResetKnowledge(exits, shops []*infra.Tile) {
 	uga.KnownExits = exits
