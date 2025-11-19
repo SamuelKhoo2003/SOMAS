@@ -46,6 +46,13 @@ const (
 	Orc
 )
 
+var HeroTypes = []HeroType{
+	Elf,
+	Dwarf,
+	Troll,
+	Orc,
+}
+
 var HeroName = map[HeroType]string{
 	Elf:   "Elf",
 	Dwarf: "Dwarf",

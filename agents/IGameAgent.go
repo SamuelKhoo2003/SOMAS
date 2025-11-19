@@ -28,6 +28,8 @@ type IGameAgent interface {
 	// Action assignment
 	SetAssignedActions(actions []infra.Action)
 	GetAssignedActions() []infra.Action
+	SetValidActions(actions map[hero.HeroType][]infra.Action)
+	GetValidActions() map[hero.HeroType][]infra.Action
 
 	// set round role
 	SetRoundRole(role Role)

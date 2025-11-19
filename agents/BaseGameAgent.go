@@ -38,11 +38,7 @@ type BaseGameAgent struct {
 	// 2 assigned actions at start of Phase 3
 	AssignedActions []infra.Action
 
-	// TODO: Implement these placeholder attributes
-	// Rename and rewrite if doesn't match required logic
-	// ValidActions []infra.Action 			// array of 8 actions, with boolean values indicating valid actions to take this turn, updated start of every turn by the server
-	// ActionExecutedThisTurn infra.Action 	// stores resulting action executed for this round (after voting and refuse/accept)
-	// Refuse bool 							// boolean field to store agent accept/refuse status
+	ValidActions map[hero.HeroType][]infra.Action // map of heroes to actions indicating whether they're valid this turn
 
 	// For phase 1 and 2
 	VotingRules string
@@ -111,6 +107,14 @@ func (bga *BaseGameAgent) GetAssignedActions() []infra.Action {
 	return bga.AssignedActions
 }
 
+func (bga *BaseGameAgent) SetValidActions(validActions map[hero.HeroType][]infra.Action) {
+	bga.ValidActions = validActions
+}
+
+func (bga *BaseGameAgent) GetValidActions() map[hero.HeroType][]infra.Action {
+	return bga.ValidActions
+}
+
 func (bga *BaseGameAgent) GetRequestRoundProposalsMessage() *RequestRoundProposalsMessage {
 	return &RequestRoundProposalsMessage{
 		BaseMessage: bga.CreateBaseMessage(),
@@ -139,7 +143,7 @@ func (bga *BaseGameAgent) roundActionKey(s RoundAction) string {
 func (bga *BaseGameAgent) HandleRequestRoundProposalsMessage(msg *RequestRoundProposalsMessage) {
 	fmt.Printf("%s: Received RequestRoundProposalsMessage for new round.\n", bga.Name)
 	// Create proposal for this round (Only proposes for own hero type currently)
-	proposals := bga.buildProposalsFor(bga.GetHeroType())
+	proposals := bga.BuildProposalsFor(bga.GetHeroType())
 	req := bga.GetRequestRoundActionMessage(proposals)
 
 	bga.BroadcastSynchronousMessage(req)
@@ -210,6 +214,13 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 		bga.ChairExpectedActionProposals,
 	)
 	if bga.ChairReceiveActionProposals == bga.ChairExpectedActionProposals {
+		if len(bga.ChairActionByKey) == 0 {
+			fmt.Printf("Chair %s: No valid proposals received this round; skipping action.\n", bga.Name)
+			bga.SignalMessagingComplete()
+			bga.ChairPhase3Ready = true
+			return
+		}
+
 		var confirmed RoundAction
 
 		if bga.VotingRules == "simple_majority" {
@@ -260,9 +271,8 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 		// Broadcast the FINAL winning action to everyone
 		confirmMsg := bga.GetReplyConfirmedRoundActionMessage(confirmed)
 		bga.BroadcastSynchronousMessage(confirmMsg)
-		if bga.Role == DictatorRole {
-			bga.SendSynchronousMessage(confirmMsg, bga.GetID())
-		}
+		// Ensure the controller leader (or dictator) processes the confirmation as well.
+		bga.SendSynchronousMessage(confirmMsg, bga.GetID())
 		bga.SignalMessagingComplete()
 
 		// Phase 3 is ready from the chair's perspective
@@ -351,6 +361,7 @@ func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name stri
 		Name:                      name,
 		Role:                      role,
 		AssignedActions:           []infra.Action{},
+		ValidActions:              make(map[hero.HeroType][]infra.Action),
 		ChairCountMap:             make(map[string]int),
 		ChairCountVoteReplies:     0,
 		ChairCountNumAgents:       0,
@@ -404,7 +415,7 @@ func (bga *BaseGameAgent) StartRound() {
 		bga.BroadcastSynchronousMessage(bga.GetRequestRoundProposalsMessage())
 
 		// Team leader (chair) builds their own proposals
-		proposal := bga.buildProposalsFor(bga.GetHeroType())
+		proposal := bga.BuildProposalsFor(bga.GetHeroType())
 		req := bga.GetRequestRoundActionMessage(proposal)
 
 		// Broadcast the chair's own proposal as well (so it's counted in Borda)
@@ -414,7 +425,7 @@ func (bga *BaseGameAgent) StartRound() {
 		return
 	case DictatorRole:
 		// Dictator creates its own proposals and sends to self only (only its own proposals count)
-		proposal := bga.buildProposalsFor(bga.GetHeroType())
+		proposal := bga.BuildProposalsFor(bga.GetHeroType())
 		req := bga.GetRequestRoundActionMessage(proposal)
 
 		bga.SendSynchronousMessage(req, bga.GetID())
@@ -424,19 +435,20 @@ func (bga *BaseGameAgent) StartRound() {
 	}
 }
 
-// Build proposals for round action, RANDOM FOR NOW (TODO: PLEASE OVERRIDE LATER TEAMS)
-func (bga *BaseGameAgent) buildProposalsFor(ht hero.HeroType) []RoundAction {
-	actions := []infra.Action{infra.MoveNorth, infra.MoveEast, infra.MoveSouth, infra.MoveWest}
-	rand.Shuffle(len(actions), func(i, j int) { actions[i], actions[j] = actions[j], actions[i] })
-
-	proposals := make([]RoundAction, 0, 3)
-	for i := 0; i < 3 && i < len(actions); i++ {
-		proposals = append(proposals, RoundAction{
-			Action:   actions[i],
-			HeroType: ht,
-		})
+// Build proposals for round action: pick own hero and a random valid action from the hero's current options.
+func (bga *BaseGameAgent) BuildProposalsFor(ht hero.HeroType) []RoundAction {
+	validActionMap := bga.GetValidActions()
+	validActions := validActionMap[ht]
+	if len(validActions) == 0 {
+		return []RoundAction{}
 	}
-	return proposals
+
+	chosenAction := validActions[rand.Intn(len(validActions))]
+
+	return []RoundAction{{
+		Action:   chosenAction,
+		HeroType: ht,
+	}}
 }
 
 func (bga *BaseGameAgent) GetChairPhase3Ready() bool {

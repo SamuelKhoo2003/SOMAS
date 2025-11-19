@@ -44,6 +44,17 @@ const (
 
 const moveCost int = 1
 
+var ActionsList = []Action{
+	ExploreMall,
+	UseEscalator,
+	Warp,
+	AddTime,
+	MoveNorth,
+	MoveSouth,
+	MoveEast,
+	MoveWest,
+}
+
 var ActionCost = map[Action]int{
 	ExploreMall:  1,
 	UseEscalator: 2,
@@ -73,4 +84,10 @@ func (pos Position) WithinGrid() bool {
 		return false
 	}
 	return true
+}
+
+func (pos Position) BoundToGrid() Position {
+	pos.X = min(max(pos.X, 0), GridSize-1)
+	pos.Y = min(max(pos.Y, 0), GridSize-1)
+	return pos
 }
