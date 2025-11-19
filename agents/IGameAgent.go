@@ -32,7 +32,6 @@ type IGameAgent interface {
 	// set round role
 	SetRoundRole(role Role)
 	GetRoundRole() Role
-	ResetRoundChairStatus(candidatesCnt int)
 
 	// create messages
 	GetRequestRoundProposalsMessage() *RequestRoundProposalsMessage
@@ -44,8 +43,9 @@ type IGameAgent interface {
 	HandleRequestRoundActionMessage(msg *RequestRoundActionMessage)
 	HandleReplyConfirmedRoundActionMessage(msg *ReplyConfirmedRoundActionMessage)
 
+	ResetStartRound()
 	StartRound() /// To be invoked by GameServer every round (Movement turn) in phase 3
-
+	GetVotingRules() string
 	GetChairPhase3Ready() bool
 
 	// create messages
@@ -79,4 +79,7 @@ type IGameAgent interface {
 
 	// Helper functions
 	DecideMajority(voteType string, tally []int) int
+
+	PerformProposedAction() (RoundAction, bool) ///// new for phase 3 ////////
+
 }

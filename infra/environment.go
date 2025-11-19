@@ -18,7 +18,7 @@ const (
 	DefaultShopLootMin   = 1
 	DefaultShopLootMax   = 3
 	DefaultTimeTileCount = 2  // Number of time tiles to place
-	DefaultTimerRounds   = 50 // Initial number of rounds before timer expires
+	DefaultTimerRounds   = 10 // Initial number of rounds before timer expires
 	TimeTileBonusMin     = 5  // Minimum number of rounds added when using a time tile
 	TimeTileBonusMax     = 10 // Maximum number of rounds added when using a time tile
 

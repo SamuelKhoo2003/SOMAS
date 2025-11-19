@@ -417,7 +417,9 @@ func (bca *BaseGameAgent) HandleCustomMessage(msg *CustomMessage) {
 			// If this agent is the elected dictator, change role
 			if electedName == bca.Name {
 				bca.SetRole(DictatorRole)
-				fmt.Printf("%s %s: I am now the Dictator!\n", RoleName[bca.Role], bca.Name)
+				// The expected number of proposals to be received by a dictator will only be its OWN vote
+				bca.ChairExpectedActionProposals = 1
+				fmt.Printf("%s %s: I am now the Dictator\n", RoleName[bca.Role], bca.Name)
 
 				// Dictator decides loot distribution unilaterally
 				lootWinner := bca.DecideDictatorWinner("loot_distribution", bca.TeamLeaderLootOptions[:])
@@ -583,6 +585,7 @@ func (bca *BaseGameAgent) HandleCustomMessage(msg *CustomMessage) {
 					// If leader is the dictator, make decisions immediately
 					if bca.ElectedDictator == bca.Name {
 						bca.SetRole(DictatorRole)
+						bca.ChairExpectedActionProposals = 1
 						fmt.Printf("dictator %s: I am now the Dictator!\n", bca.Name)
 
 						// Dictator decides loot distribution unilaterally

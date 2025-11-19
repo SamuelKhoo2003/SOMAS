@@ -8,7 +8,6 @@ import (
 
 type RoundAction struct {
 	Action   infra.Action
-	Dir      infra.Direction
 	HeroType hero.HeroType
 }
 

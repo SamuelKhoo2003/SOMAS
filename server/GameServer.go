@@ -348,26 +348,27 @@ func (serv *GameServer) PrintGrid() {
 	}
 }
 
-// make all agents move - one hero moves per turn to prevent collisions
+// Make all agents move - one hero moves per turn to prevent collisions
 func (serv *GameServer) RunMovementTurn() {
 
 	agentsMap := serv.GetAgentMap()
 
 	fmt.Printf("=== STARTED MOVEMENT TURN (ROUND) ===\n")
 
-	// TODO: Implement datastrcuture to pass game state to the agents
+	// Reset all agents before starting round
 	for _, ag := range agentsMap {
-		ag.StartRound()
+		ag.ResetStartRound()
+	}
+
+	for _, ag := range agentsMap {
+		ag.StartRound() // tell agent to start round and decide on movement
 	}
 
 	// Loop to check if proposals are finalised and messaging is completed
-	// TODO: Communications team help implement same checking loop as phase 1 and 2
-
 	for _, ag := range agentsMap {
-		if ag.GetRoundRole() == agents.ControllerLeaderRole || ag.GetRoundRole() == agents.DictatorRole {
+		if (ag.GetRoundRole() == agents.ControllerLeaderRole && ag.GetVotingRules() != "dictatorship") || ag.GetRoundRole() == agents.DictatorRole {
 
-			// Ask chair if voting is complete
-			// ag.checkIfVotingComplete()
+			// Continuously ask chair if voting is complete
 			for {
 				if ag.GetChairPhase3Ready() {
 					// all replies received
@@ -375,9 +376,6 @@ func (serv *GameServer) RunMovementTurn() {
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-
-			// Get agent who's proposal won
-			// winningAgent = some_agent_that_won
 
 		}
 	}
@@ -388,34 +386,62 @@ func (serv *GameServer) RunMovementTurn() {
 	// Perform the action agent decides to do (CAN BE ANYTHING)
 	// Use `hero.DoMevement(action)` to perform movement action in server physically
 
+	// Get agent who's proposal won
+	// info from the winning controller performing the action.
+	var (
+		winningAgent  agents.IGameAgent
+		winningAction agents.RoundAction
+		accepted      bool = false
+	)
+
+	// Scan all agents; only the one controlling the winning hero will return (action, true)
+	for _, ag := range agentsMap {
+		action, ok := ag.PerformProposedAction() // Groups can decide to override this function in UserGameAgent to use custom logic
+		if ok {
+			winningAgent = ag
+			winningAction = action
+			accepted = true
+			break
+		}
+	}
+
+	if accepted {
+		fmt.Printf("Server: agent %v ACCEPTED winning action: Action=%v, Hero=%v\n",
+			winningAgent.GetID(),
+			infra.ActionName[winningAction.Action],
+			hero.HeroName[winningAction.HeroType],
+		)
+
+		h := serv.heroes[winningAction.HeroType]
+
+		var winning_action_translated infra.Direction
+		// Convert winningAction.Action to a infra.Direction
+		switch winningAction.Action {
+		case infra.MoveEast:
+			winning_action_translated = infra.East
+		case infra.MoveNorth:
+			winning_action_translated = infra.North
+		case infra.MoveSouth:
+			winning_action_translated = infra.South
+		case infra.MoveWest:
+			winning_action_translated = infra.West
+		default:
+			winning_action_translated = infra.NoDirection
+		}
+
+		if h != nil && !h.HasExited() && serv.canMove(h.GetPos(), winning_action_translated, h) {
+			h.DoMovement(winning_action_translated)
+			fmt.Printf("Server: [%s] moved %v to (%d,%d)\n",
+				h.GetName(), winning_action_translated, h.GetPos().X, h.GetPos().Y)
+		} else {
+			fmt.Println("Server: winning action could not be executed (blocked tile / hero exited).")
+		}
+	} else {
+		fmt.Println("Server: no agent accepted the winning action; no movement this round.")
+	}
+
 	fmt.Printf("=== MOVEMENT TURN (ROUND) COMPLETE ===\n")
 
-	// Get all non-exited heroes
-	var activeHeroes []hero.IHero
-	for _, hero := range serv.heroes {
-		if !hero.HasExited() {
-			activeHeroes = append(activeHeroes, hero)
-		}
-	}
-
-	// Only move one hero per turn (round-robin or first available)
-	if len(activeHeroes) > 0 {
-		// Try each hero in order until one successfully moves
-		for _, hero := range activeHeroes {
-			heroPos := hero.GetPos()
-			// Skip heroes who used a teleport action this round
-			if serv.usedTeleportThisRound[hero.GetHeroType()] {
-				continue
-			}
-			dir := serv.GetGameAgentWithHero(hero.GetHeroType()).GetMovementDir()
-			if dir != infra.NoDirection && serv.canMove(heroPos, dir, hero) {
-				hero.DoMovement(dir)
-				fmt.Printf("[%s] moved %v to (%d,%d)\n",
-					hero.GetName(), dir, heroPos.X, heroPos.Y)
-				break // Only one hero moves per turn
-			}
-		}
-	}
 }
 
 func (serv *GameServer) canMove(current infra.Position, dir infra.Direction, movingHero hero.IHero) bool {
