@@ -98,15 +98,18 @@ func (tile *Tile) ConvertEscalatorTile(destTile *Tile) {
 }
 
 func NewRegion(parentMall *Mall, pos Position, unlocked bool) *Region {
-	r := &Region{Unlocked: unlocked}
-	r.Layer = parentMall.Layer
-	r.Pos = pos
-	r.ParentMall = parentMall
+	r := &Region{
+		Unlocked:   unlocked,
+		ParentMall: parentMall,
+		Pos:        pos,
+		Layer:      parentMall.Layer,
+	}
+
 	for i := 0; i < RegionSize; i++ {
 		for j := 0; j < RegionSize; j++ {
 			tilePos := Position{
-				X: r.Pos.X*RegionSize + j,
-				Y: r.Pos.Y*RegionSize + i,
+				X: pos.X*RegionSize + j,
+				Y: pos.Y*RegionSize + i,
 			}
 			r.Tiles[i][j] = NewNormalTile(r, tilePos)
 		}
@@ -154,12 +157,15 @@ func NewStartingMall() *Mall {
 	centroid := MallSize / 2
 	for i := 0; i < MallSize; i++ {
 		for j := 0; j < MallSize; j++ {
-			unlocked := i == centroid && j == centroid
+			isStartingRegion := i == centroid && j == centroid
+			if isStartingRegion {
+
+			}
 			regionPos := Position{
 				X: j,
 				Y: i,
 			}
-			m.Regions[i][j] = NewRegion(m, regionPos, unlocked)
+			m.Regions[i][j] = NewRegion(m, regionPos, isStartingRegion)
 		}
 	}
 
@@ -175,15 +181,26 @@ func NewStartingMall() *Mall {
 }
 
 func (m *Mall) GetTile(pos Position) *Tile {
-	region := m.Regions[pos.X/RegionSize][pos.Y/RegionSize]
+	if !pos.WithinGrid() {
+		return nil
+	}
+
+	rx := pos.X / RegionSize
+	ry := pos.Y / RegionSize
+
+	region := m.Regions[ry][rx]
 	if region == nil {
 		return nil
 	}
-	return region.Tiles[pos.X%RegionSize][pos.Y%RegionSize]
+
+	tx := pos.X % RegionSize
+	ty := pos.Y % RegionSize
+
+	return region.Tiles[ty][tx]
 }
 
 func (m *Mall) GetRegionAtPos(pos Position) *Region {
-	if pos.X < 0 || pos.X >= GridSize || pos.Y < 0 || pos.Y >= GridSize {
+	if !pos.WithinGrid() {
 		return nil
 	}
 	rx, ry := pos.X/RegionSize, pos.Y/RegionSize
@@ -333,27 +350,25 @@ func (upperMall *Mall) GenerateEscalatorPairs(lowerMall *Mall, rng *rand.Rand) {
 	placed := 0
 
 	for placed < DefaultEscalatorPairCount {
-		randX, randY := rng.Intn(GridSize), rng.Intn(GridSize)
-		lowerPos := Position{
-			X: randX,
-			Y: randY,
-		}
-		upperPos := Position{
-			X: randX,
-			Y: randY,
-		}
+		centroid := MallSize / 2
+		lowerCentralRegion := lowerMall.Regions[centroid][centroid]
+		upperCentralRegion := upperMall.Regions[centroid][centroid]
 
-		lowerTile := lowerMall.GetTile(lowerPos)
-		upperTile := upperMall.GetTile(upperPos)
+		randX := rand.Intn(RegionSize)
+		randY := rand.Intn(RegionSize)
+
+		lowerTile := lowerCentralRegion.Tiles[randY][randX]
+		upperTile := upperCentralRegion.Tiles[randY][randX]
 
 		if lowerTile == upperTile ||
 			lowerTile == nil || lowerTile.Type != NormalTile ||
 			upperTile == nil || upperTile.Type != NormalTile ||
-			lowerTile.InStartingRegion() {
+			lowerTile.InSpawnZone() {
 			continue
 		}
 
-		upperTile.ParentRegion.Unlocked = true // Make sure the entry point for a new layer is unlocked
+		// Ensure destination region on the upper layer is accessible
+		upperTile.ParentRegion.Unlocked = true
 
 		lowerTile.ConvertEscalatorTile(upperTile)
 		upperTile.ConvertEscalatorTile(lowerTile)
@@ -376,36 +391,42 @@ func (tile *Tile) InStartingRegion() bool {
 	region := tile.ParentRegion
 	mall := region.ParentMall
 	centroid := MallSize / 2
-	return region == mall.Regions[centroid][centroid]
+	return region == mall.Regions[centroid][centroid] && mall.Layer == 0
 }
 
-func (env *Environment) GetStartTiles() []*Tile {
-	startMall := env.Layers[0]
-	centroid := MallSize / 2
-	startRegion := startMall.Regions[centroid][centroid]
-	startPositions := []Position{
-		{
-			X: RegionSize / 2,
-			Y: RegionSize / 2,
-		},
-		{
-			X: RegionSize / 2,
-			Y: RegionSize/2 - 1,
-		},
-		{
-			X: RegionSize/2 - 1,
-			Y: RegionSize / 2,
-		},
-		{
-			X: RegionSize/2 - 1,
-			Y: RegionSize/2 - 1,
-		},
+func (tile *Tile) InSpawnZone() bool {
+	mall := tile.ParentRegion.ParentMall
+	for _, centre := range mall.CentreFourSpawnTiles() {
+		if tile == centre {
+			return true
+		}
+	}
+	return false
+}
+
+// returns 4 spawn tiles in the 2x2 centre block
+func (mall *Mall) CentreFourSpawnTiles() []*Tile {
+	tiles := []*Tile{}
+	if mall.Layer != 0 {
+		return tiles
 	}
 
-	tiles := []*Tile{}
-	for _, pos := range startPositions {
-		tile := startRegion.Tiles[pos.X][pos.Y]
-		tiles = append(tiles, tile)
+	centroid := MallSize / 2
+	startingRegion := mall.Regions[centroid][centroid]
+
+	tilePos := []Position{
+		{X: 1, Y: 1},
+		{X: 2, Y: 1},
+		{X: 1, Y: 2},
+		{X: 2, Y: 2},
+	}
+	for _, pos := range tilePos {
+		tiles = append(tiles, startingRegion.Tiles[pos.Y][pos.X])
 	}
 	return tiles
+}
+
+func (env *Environment) GetSpawnTiles() []*Tile {
+	mall := env.Layers[0]
+	return mall.CentreFourSpawnTiles()
 }

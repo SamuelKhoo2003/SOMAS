@@ -95,13 +95,15 @@ func (h *BaseHero) DoMovement(movementDir infra.Direction) {
 		}
 
 		// Bound movement to grid
-		newPos.X = min(max(newPos.X, 0), infra.GridSize)
-		newPos.Y = min(max(newPos.Y, 0), infra.GridSize)
+		newPos.X = min(max(newPos.X, 0), infra.GridSize-1)
+		newPos.Y = min(max(newPos.Y, 0), infra.GridSize-1)
 
 		newTile := mall.GetTile(newPos)
-		h.tile = newTile
 
-		h.energy--
+		if newTile.ParentRegion.Unlocked {
+			h.tile = newTile
+			h.energy--
+		}
 	}
 }
 

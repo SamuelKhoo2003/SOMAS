@@ -67,3 +67,10 @@ var ActionName = map[Action]string{
 	MoveWest:     "Move West",
 	NoAction:     "No Action",
 }
+
+func (pos Position) WithinGrid() bool {
+	if pos.X < 0 || pos.X >= GridSize || pos.Y < 0 || pos.Y >= GridSize {
+		return false
+	}
+	return true
+}

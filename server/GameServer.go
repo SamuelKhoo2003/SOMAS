@@ -369,11 +369,8 @@ func (serv *GameServer) RunMovementTurn() {
 		if (ag.GetRoundRole() == agents.ControllerLeaderRole && ag.GetVotingRules() != "dictatorship") || ag.GetRoundRole() == agents.DictatorRole {
 
 			// Continuously ask chair if voting is complete
-			for {
-				if ag.GetChairPhase3Ready() {
-					// all replies received
-					break
-				}
+			for !ag.GetChairPhase3Ready() {
+				// wait for all replies received
 				time.Sleep(10 * time.Millisecond)
 			}
 
@@ -429,7 +426,7 @@ func (serv *GameServer) RunMovementTurn() {
 			winning_action_translated = infra.NoDirection
 		}
 
-		if h != nil && !h.HasExited() && serv.canMove(h.GetPos(), winning_action_translated, h) {
+		if h != nil && !h.HasExited() && serv.canMove(winning_action_translated, h) {
 			h.DoMovement(winning_action_translated)
 			fmt.Printf("Server: [%s] moved %v to (%d,%d)\n",
 				h.GetName(), winning_action_translated, h.GetPos().X, h.GetPos().Y)
@@ -444,11 +441,11 @@ func (serv *GameServer) RunMovementTurn() {
 
 }
 
-func (serv *GameServer) canMove(current infra.Position, dir infra.Direction, movingHero hero.IHero) bool {
+func (serv *GameServer) canMove(dir infra.Direction, movingHero hero.IHero) bool {
 	if dir == infra.NoDirection {
 		return false
 	}
-	next, ok := serv.nextPosition(current, dir)
+	next, ok := serv.nextPosition(movingHero.GetTile().Pos, dir)
 	if !ok {
 		return false
 	}
@@ -563,7 +560,6 @@ func (serv *GameServer) AssignSearchActions() {
 // RunActionTurn executes queued actions (currently search and add time) at the beginning of each turn.
 func (serv *GameServer) RunActionTurn() {
 	for _, ga := range serv.GetAgentMap() {
-		ga.SetAction(infra.NoAction)
 		hero := serv.heroes[ga.GetHeroType()]
 		tile := hero.GetTile()
 		pos := tile.Pos
@@ -788,8 +784,8 @@ func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
 		fmt.Fprintf(os.Stderr, "Socket init failed: %v\n", err)
 	}
 
-	startTiles := make([]*infra.Tile, len(serv.env.GetStartTiles()))
-	copy(startTiles, serv.env.GetStartTiles())
+	startTiles := make([]*infra.Tile, len(serv.env.GetSpawnTiles()))
+	copy(startTiles, serv.env.GetSpawnTiles())
 	// Shuffle to assign heroes randomly among the four center tiles
 	rand.Shuffle(len(startTiles), func(i, j int) { startTiles[i], startTiles[j] = startTiles[j], startTiles[i] })
 	names := [4]hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
@@ -838,8 +834,8 @@ func (serv *GameServer) IsShopLooted(pos infra.Position) bool {
 }
 
 func (serv *GameServer) resetHeroesForNewGame() {
-	startTiles := make([]*infra.Tile, len(serv.env.GetStartTiles()))
-	copy(startTiles, serv.env.GetStartTiles())
+	startTiles := make([]*infra.Tile, len(serv.env.GetSpawnTiles()))
+	copy(startTiles, serv.env.GetSpawnTiles())
 	rand.Shuffle(len(startTiles), func(i, j int) { startTiles[i], startTiles[j] = startTiles[j], startTiles[i] })
 
 	heroOrder := []hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
