@@ -10,19 +10,9 @@ type IGameAgent interface {
 	// embed functionality from package
 	agent.IAgent[IGameAgent]
 
-	SetAction(action infra.Action)
-
-	GetAction() infra.Action
-
-	SetMovementDir(movement infra.Direction)
-
-	GetMovementDir() infra.Direction
-
-	// perform action
-	DoAction()
-
 	// Hero assignment
-	SetHeroType(newHero hero.IHero)
+	SetAssignedHero(newHero hero.IHero)
+	GetAssignedHero() hero.IHero
 	GetHeroType() hero.HeroType
 
 	// Action assignment

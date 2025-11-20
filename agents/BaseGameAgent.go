@@ -2,6 +2,7 @@ package agents
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/agent"
@@ -84,16 +85,15 @@ type BaseGameAgent struct {
 	ChairActionByKey             map[string]RoundAction
 	ChairPhase3Ready             bool
 
-	LastConfirmedAction      *RoundAction ///// this is needde for the confirm do action pahse3
+	LastConfirmedAction      *RoundAction // Needed for Phase 3 confirm action
 	IsControllerOfLastAction bool
 	AcceptWinningAction      bool
 
 	// Memory and strategy
-	KnownExits       []infra.Position // Known exit positions
-	KnownShops       []infra.Position // Known shop positions (all shops)
-	LootedShopMemory map[infra.Position]bool
-	TargetExit       *infra.Position // Current target exit
-	TargetShop       *infra.Position // Current target shop (if energy low)
+	KnownExits []*infra.Tile // Known exit positions
+	KnownShops []*infra.Tile // Known shop positions (all shops)
+	TargetExit *infra.Tile   // Current target exit
+	TargetShop *infra.Tile   // Current target shop (if energy low)
 }
 
 func (bga *BaseGameAgent) SetAssignedActions(actions []infra.Action) {
@@ -297,9 +297,6 @@ func (bga *BaseGameAgent) HandleReplyConfirmedRoundActionMessage(msg *ReplyConfi
 
 	// Mark the agent that is assigned the hero in the winning action using a boolean variable that the server can query later.
 
-	// check if agents assigned actions is matches actions.dir and action.action
-	// TODO: change ot reflect the new aciton struct.
-
 	// Check if action.Action is included in the list of assignedActions
 	bga.IsControllerOfLastAction = false
 	for i := range 2 {
@@ -324,8 +321,12 @@ func (bga *BaseGameAgent) GetHeroType() hero.HeroType {
 	}
 }
 
-func (bga *BaseGameAgent) SetHeroType(ht hero.IHero) {
-	bga.hero = ht
+func (bga *BaseGameAgent) SetAssignedHero(h hero.IHero) {
+	bga.hero = h
+}
+
+func (bga *BaseGameAgent) GetAssignedHero() hero.IHero {
+	return bga.hero
 }
 
 func (bga *BaseGameAgent) SetRoundRole(role Role) {
@@ -389,7 +390,13 @@ func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name stri
 		ChairActionByKey:             nil,
 		ChairPhase3Ready:             false,
 
-		AcceptWinningAction: true, //////////// for user to use strategy and tell do or ont action
+		AcceptWinningAction: true,
+
+		// Memory and strategy
+		KnownExits: []*infra.Tile{},
+		KnownShops: []*infra.Tile{},
+		TargetExit: nil,
+		TargetShop: nil,
 	}
 }
 
@@ -484,4 +491,151 @@ func (bga *BaseGameAgent) PerformProposedAction() (RoundAction, bool) {
 
 	fmt.Printf("%s: Server asked me to perform winning action; I REFUSE.\n", bga.Name)
 	return RoundAction{}, false
+}
+
+// Helper: Find nearest tile from a list
+func (bga *BaseGameAgent) FindNearestTile(tiles []*infra.Tile) *infra.Tile {
+	if len(tiles) == 0 {
+		return nil
+	}
+
+	if bga.hero == nil {
+		return nil
+	}
+	myPos := bga.hero.GetPos()
+	nearest := tiles[0]
+	minDist := math.MaxInt
+	for _, tile := range tiles {
+		dist := bga.distance(myPos, tile.Pos)
+		if dist < minDist {
+			minDist = dist
+			nearest = tile
+		}
+	}
+
+	return nearest
+}
+
+// Helper: Find nearest unlooted shop
+func (bga *BaseGameAgent) FindNearestUnlootedShop() *infra.Tile {
+	unlootedShops := []*infra.Tile{}
+	for _, shop := range bga.KnownShops {
+		if shop.LootValue > 0 {
+			unlootedShops = append(unlootedShops, shop)
+		}
+	}
+	return bga.FindNearestTile(unlootedShops)
+}
+
+// Helper: Calculate Manhattan distance
+func (bga *BaseGameAgent) distance(pos1, pos2 infra.Position) int {
+	dx := pos1.X - pos2.X
+	dy := pos1.Y - pos2.Y
+	if dx < 0 {
+		dx = -dx
+	}
+	if dy < 0 {
+		dy = -dy
+	}
+	return dx + dy
+}
+
+// Helper: Get direction towards target tile
+func (bga *BaseGameAgent) tileDirection(target *infra.Tile) infra.Direction {
+	if target == nil {
+		return infra.NoDirection
+	}
+	if bga.hero == nil {
+		return infra.NoDirection
+	}
+
+	dx := target.Pos.X - bga.hero.GetPos().X
+	dy := target.Pos.Y - bga.hero.GetPos().Y
+
+	// Handle wrap-around (Pac-Man style) - choose shortest path
+	// Calculate both direct and wrap-around distances, choose shorter
+	dxDirect := abs(dx)
+	dxWrap := abs(dx + infra.GridSize)
+	if abs(dx-infra.GridSize) < dxWrap {
+		dxWrap = abs(dx - infra.GridSize)
+	}
+	if dxWrap < dxDirect {
+		if dx > 0 {
+			dx -= infra.GridSize
+		} else {
+			dx += infra.GridSize
+		}
+	}
+
+	dyDirect := abs(dy)
+	dyWrap := abs(dy + infra.GridSize)
+	if abs(dy-infra.GridSize) < dyWrap {
+		dyWrap = abs(dy - infra.GridSize)
+	}
+	if dyWrap < dyDirect {
+		if dy > 0 {
+			dy -= infra.GridSize
+		} else {
+			dy += infra.GridSize
+		}
+	}
+
+	// Prefer horizontal or vertical movement
+	if abs(dx) > abs(dy) {
+		if dx > 0 {
+			return infra.East
+		}
+		return infra.West
+	} else {
+		if dy > 0 {
+			return infra.South
+		}
+		return infra.North
+	}
+}
+
+// Helper: Absolute value
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+// AddKnownExit adds an exit to memory
+func (bga *BaseGameAgent) AddKnownExit(tile *infra.Tile) {
+	// Check if already known
+	for _, knownExit := range bga.KnownExits {
+		if tile == knownExit {
+			return
+		}
+	}
+	bga.KnownExits = append(bga.KnownExits, tile)
+	// Update target
+	bga.TargetExit = bga.FindNearestTile(bga.KnownExits)
+}
+
+// AddKnownShop adds a shop to memory
+func (bga *BaseGameAgent) AddKnownShop(shop *infra.Tile) {
+	// Check if already known
+	for _, known := range bga.KnownShops {
+		if shop == known {
+			return
+		}
+	}
+	bga.KnownShops = append(bga.KnownShops, shop)
+	// Update target
+	bga.TargetShop = bga.FindNearestUnlootedShop()
+}
+
+// ResetPerGameMemory clears round-specific targets between games
+func (bga *BaseGameAgent) ResetPerGameMemory() {
+	bga.TargetExit = nil
+	bga.TargetShop = nil
+}
+
+// ResetKnowledge replaces the agent's view of exits and shops
+func (bga *BaseGameAgent) ResetKnowledge(exits, shops []*infra.Tile) {
+	bga.KnownExits = exits
+	bga.KnownShops = shops
 }

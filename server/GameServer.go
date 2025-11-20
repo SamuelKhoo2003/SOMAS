@@ -114,14 +114,11 @@ func (serv *GameServer) AssignHeroes() {
 	// Reassign shuffled heroes to fixed agents
 	i := 0
 	for _, agent := range allAgents {
-		// TODO: Remove type assertion after moving `SetHero` from UserGameAgent to BaseGameAgent
-		if uga, ok := agent.(*agents.UserGameAgent); ok {
-			oldHero := serv.heroes[uga.GetHeroType()]
-			newHero := serv.heroes[heroTypes[i]]
-			uga.SetHero(newHero)
-			fmt.Printf("[%s]: %s -> %s\n", agent.GetName(), oldHero.GetName(), newHero.GetName())
-			i++
-		}
+		oldHero := serv.heroes[agent.GetHeroType()]
+		newHero := serv.heroes[heroTypes[i]]
+		agent.SetAssignedHero(newHero)
+		fmt.Printf("[%s]: %s -> %s\n", agent.GetName(), oldHero.GetName(), newHero.GetName())
+		i++
 	}
 	fmt.Printf("----------------------\n")
 	fmt.Printf("=== HERO REASSIGNMENTS COMPLETE ===\n")
@@ -489,6 +486,13 @@ func (serv *GameServer) executeExploreAction(h hero.IHero) bool {
 			h.GetName(), tile.Layer, pos.X, pos.Y)
 		return false
 	}
+	cost := infra.ActionCost[infra.ExploreMall]
+	if h.GetEnergy() < cost {
+		fmt.Printf("[%s] attempted to explore at (%d,%d), but doesn't have enough energy (need %d, have %d)!\n",
+			h.GetName(), pos.X, pos.Y, cost, h.GetEnergy())
+		return false
+	}
+	h.AddEnergy(-cost)
 	region := tile.ParentRegion
 	if serv.SearchThisTile(tile) {
 		fmt.Printf("[%s] searched at layer %d (%d,%d) and unlocked region (%d,%d)!\n",
@@ -883,13 +887,12 @@ func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
 		tile := startTiles[i]
 
 		// Initialise hero and agent
-		// Agent-hero assignment is redundant here
-		// Hero assignment is done in RunStartOfIteration
+		// Note: Hero (re)assignment every round is done in PrepareNewGame
 		var hero hero.IHero = hero.GetBaseHero(tile, names[i])
-		var ga agents.IGameAgent = agents.GetUserGameAgent(serv, hero, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
-		ga.SetHeroType(hero)
+		var ga agents.IGameAgent = agents.GetUserGameAgent(serv, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
+		ga.SetAssignedHero(hero)
 		if uga, ok := ga.(*agents.UserGameAgent); ok {
-			// Heroes know all exits and shops from the start (they can see the mall layout)
+			// Agents know all exits and shops from the start (they can see the mall layout)
 			for _, exitTile := range serv.startMall.ExitTiles {
 				uga.AddKnownExit(exitTile)
 			}
@@ -940,8 +943,6 @@ func (serv *GameServer) ResetHeroesForNewGame() {
 	}
 
 	for _, agent := range serv.GetAgentMap() {
-		agent.SetAction(infra.NoAction)
-		agent.SetMovementDir(infra.NoDirection)
 		if uga, ok := agent.(*agents.UserGameAgent); ok {
 			uga.ResetPerGameMemory()
 			uga.ResetKnowledge(serv.startMall.ExitTiles, serv.startMall.ShopTiles)
