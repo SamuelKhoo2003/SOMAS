@@ -351,7 +351,7 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 		default:
 			// default: do nothing
 		}
-	} else if bca.Role == ControllerRole {
+	} else {
 		// For controllers, receive confirmed vote result
 		switch msg.VoteType {
 		case "voting_rules_confirm":

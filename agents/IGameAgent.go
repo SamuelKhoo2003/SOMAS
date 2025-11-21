@@ -65,13 +65,19 @@ type IGameAgent interface {
 	GetChairCountMap() map[string]int
 	SetRole(role Role)
 
-	// Voting Logic
-	NominatePlayers(options []string) []string
-	DecideRulesMajority(voteType string, options []string) int
-
 	// Helper functions
 	DecideMajority(voteType string, tally []int) int
-
 	PerformProposedAction() (RoundAction, bool) ///// new for phase 3 ////////
 
+	// UserGameAgent overrides to customize behavior
+	// Phase 1 & 2
+	NominatePlayers(options []string) []string
+	DecideRulesMajority(voteType string, options []string) int
+	DecideRulesRanked(voteType string, voteoptions []string) []int
+	DecideDictatorWinner(voteType string, options []string) int
+	RankDictatorCandidates(candidates []string) []int
+	ResolveTie(voteType string, tiedOptions []int) int
+	ResolveDictatorTie(tiedCandidates []string) string
+	// Phase 3
+	BuildProposalsFor(ht hero.HeroType) []RoundAction
 }
