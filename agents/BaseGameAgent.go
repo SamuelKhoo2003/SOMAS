@@ -87,7 +87,6 @@ type BaseGameAgent struct {
 
 	LastConfirmedAction      *RoundAction // Needed for Phase 3 confirm action
 	IsControllerOfLastAction bool
-	AcceptWinningAction      bool
 
 	// Memory and strategy
 	KnownExits []*infra.Tile // Known exit positions
@@ -390,8 +389,6 @@ func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name stri
 		ChairActionByKey:             nil,
 		ChairPhase3Ready:             false,
 
-		AcceptWinningAction: true,
-
 		// Memory and strategy
 		KnownExits: []*infra.Tile{},
 		KnownShops: []*infra.Tile{},
@@ -467,6 +464,13 @@ func (bga *BaseGameAgent) GetChairPhase3Ready() bool {
 	return bga.ChairPhase3Ready
 }
 
+// This needs overriding by UserGameAgent to implement strategy
+// Default implementation always accepts winning action
+// This will only be called when the agent is the controller of the winning action
+func (bga *BaseGameAgent) AcceptOrRejectWinningAction(winningAction RoundAction) bool {
+	return true
+}
+
 // PerformProposedAction is only called by the SERVER.
 // Only the agent which controls the hero in the winning action should
 // actually return (action, true). Everyone else returns (_, false).
@@ -478,7 +482,7 @@ func (bga *BaseGameAgent) PerformProposedAction() (RoundAction, bool) {
 		return RoundAction{}, false
 	}
 
-	accept := bga.AcceptWinningAction // Placeholder value (always true), UserGameAgent overrides can change this to implement strategy
+	accept := bga.AcceptOrRejectWinningAction(*bga.LastConfirmedAction)
 
 	if accept {
 		fmt.Printf("%s: Server asked me to perform winning action; I ACCEPT. Action=%v, Hero=%v\n",

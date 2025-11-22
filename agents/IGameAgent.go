@@ -80,4 +80,5 @@ type IGameAgent interface {
 	ResolveDictatorTie(tiedCandidates []string) string
 	// Phase 3
 	BuildProposalsFor(ht hero.HeroType) []RoundAction
+	AcceptOrRejectWinningAction(winningAction RoundAction) bool
 }
