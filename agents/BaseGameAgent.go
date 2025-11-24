@@ -42,7 +42,8 @@ type BaseGameAgent struct {
 	ValidActions map[hero.HeroType][]infra.Action // map of heroes to actions indicating whether they're valid this turn
 
 	// For phase 1 and 2
-	VotingRules string
+	VotingRules    string
+	LootChosenRule string
 
 	ChairCountMap         map[string]int
 	ChairCountVoteReplies int
@@ -87,12 +88,27 @@ type BaseGameAgent struct {
 
 	LastConfirmedAction      *RoundAction // Needed for Phase 3 confirm action
 	IsControllerOfLastAction bool
+	Loot                     int
 
 	// Memory and strategy
 	KnownExits []*infra.Tile // Known exit positions
 	KnownShops []*infra.Tile // Known shop positions (all shops)
 	TargetExit *infra.Tile   // Current target exit
 	TargetShop *infra.Tile   // Current target shop (if energy low)
+}
+
+func (bga *BaseGameAgent) SetLoot(loot int) {
+	bga.Loot = loot
+}
+func (bga *BaseGameAgent) AddLootToTotal(loot int) {
+	bga.Loot += loot
+}
+func (bga *BaseGameAgent) GetLoot() int {
+	return bga.Loot
+}
+
+func (bga *BaseGameAgent) GetDistributionMethod() string {
+	return bga.LootChosenRule
 }
 
 func (bga *BaseGameAgent) SetAssignedActions(actions []infra.Action) {

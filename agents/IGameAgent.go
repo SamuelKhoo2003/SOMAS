@@ -69,6 +69,10 @@ type IGameAgent interface {
 	DecideMajority(voteType string, tally []int) int
 	PerformProposedAction() (RoundAction, bool) ///// new for phase 3 ////////
 
+	SetLoot(int)
+	GetLoot() int
+	AddLootToTotal(int)
+	GetDistributionMethod() string
 	// UserGameAgent overrides to customize behavior
 	// Phase 1 & 2
 	NominatePlayers(options []string) []string

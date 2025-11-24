@@ -26,6 +26,7 @@ type GameServer struct {
 	heroes          map[hero.HeroType]hero.IHero
 	roundsRemaining int  // Timer: number of rounds remaining
 	timerActive     bool // Timer: whether the timer is active
+	LootRule        string
 }
 
 // RunTurn now represents a full game inside an iteration.
@@ -47,6 +48,8 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 		if serv.CheckWinCondition() {
 			gameWon = true
 			fmt.Println("\n=== VICTORY! All heroes have escaped the mall! ===")
+			//Share loot out between them
+			serv.DistributeLoot()
 			break
 		}
 
@@ -970,4 +973,87 @@ func (serv *GameServer) IsOccupied(tile *infra.Tile) bool {
 		}
 	}
 	return false
+}
+
+// sharing loot between heroes if game is won
+func (serv *GameServer) DistributeLoot() {
+	totalLoot := 0
+	var method string
+
+	// Get the distribution method from the first agent (if any)
+	for _, h := range serv.heroes {
+		agent := serv.GetGameAgentWithHero(h.GetHeroType())
+		method = agent.GetDistributionMethod()
+		break
+	}
+
+	for _, h := range serv.heroes {
+		totalLoot += h.GetLootAmount()
+	}
+	fmt.Printf("Total loot gathered: %d\n", totalLoot)
+
+	if totalLoot == 0 {
+		fmt.Println("No loot to distribute.")
+		return
+	}
+	switch method {
+	case "evenly_split":
+		fmt.Println("Loot Rule: evenly_split")
+
+		share := totalLoot / len(serv.heroes)
+
+		for _, h := range serv.heroes {
+			agent := serv.GetGameAgentWithHero(h.GetHeroType())
+			agent.AddLootToTotal(share)
+		}
+	case "keep_own_loot":
+		fmt.Println("Loot Rule: keep_own_loot")
+		for _, h := range serv.heroes {
+			agent := serv.GetGameAgentWithHero(h.GetHeroType())
+			agent.AddLootToTotal(h.GetLootAmount())
+		}
+	case "proportional_to_contribution":
+		fmt.Println("Loot Rule: proportional_to_contribution")
+
+		// Each hero starts with 50 energy
+		const startingEnergy = 50
+
+		// Compute total spent
+		totalContribution := 0
+		contributions := make(map[string]int)
+
+		for _, h := range serv.heroes {
+			spent := startingEnergy - h.GetEnergy()
+			if spent < 0 {
+				spent = 0 // Safety
+			}
+			contributions[h.GetName()] = spent
+			totalContribution += spent
+		}
+
+		if totalContribution == 0 {
+			fmt.Println("No energy spent — distributing evenly instead.")
+			share := totalLoot / len(serv.heroes)
+			for _, h := range serv.heroes {
+				agent := serv.GetGameAgentWithHero(h.GetHeroType())
+				agent.AddLootToTotal(share)
+			}
+			break
+		}
+
+		// Assign loot proportionally
+		for _, h := range serv.heroes {
+			spent := contributions[h.GetName()]
+			proportionalShare := int(float64(totalLoot) * (float64(spent) / float64(totalContribution)))
+			agent := serv.GetGameAgentWithHero(h.GetHeroType())
+			agent.AddLootToTotal(proportionalShare)
+		}
+	default:
+		fmt.Printf("Unknown loot rule '%s'. Using evenly_split.\n", method)
+		share := totalLoot / len(serv.heroes)
+		for _, h := range serv.heroes {
+			agent := serv.GetGameAgentWithHero(h.GetHeroType())
+			agent.AddLootToTotal(share)
+		}
+	}
 }

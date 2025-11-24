@@ -225,6 +225,7 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 				replyMsg := bca.GetReplyVoteMessage(msg.VoteType, voteOption)
 				bca.BroadcastSynchronousMessage(replyMsg)
 			}
+
 			bca.SignalMessagingComplete()
 		case "penalty":
 			if bca.VotingRules == "ranked_choice" {
@@ -253,6 +254,7 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 			confirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", winner)
 			bca.BroadcastSynchronousMessage(confirmMsg)
 			bca.SignalMessagingComplete()
+
 		case "penalty":
 			winner := bca.DecideDictatorWinner("penalty", msg.VoteOptions)
 			fmt.Printf("Dictator %s: Deciding penalty: %s\n", bca.Name, msg.VoteOptions[winner])
@@ -317,7 +319,7 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 				winner := bca.DecideMajority(msg.VoteType, bca.TeamLeaderLootTally[:])
 
 				fmt.Printf("Controller Leader %s: Loot distribution decided: %s\n", bca.Name, bca.TeamLeaderLootOptions[winner])
-
+				bca.LootChosenRule = bca.TeamLeaderLootOptions[winner]
 				// Broadcast result to all controllers
 				bca.TeamLeaderVoteReplies[1] = 0 // reset for acknowledgements
 				confirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", winner)
@@ -365,6 +367,7 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 			bca.SignalMessagingComplete()
 		case "loot_distribution_confirm":
 			fmt.Printf("Controller %s: Received confirmed loot distribution: %s\n", bca.Name, bca.TeamLeaderLootOptions[msg.VoteOption])
+			bca.LootChosenRule = bca.TeamLeaderLootOptions[msg.VoteOption]
 			// acknowledge to leader
 			ackMsg := bca.GetAcknowledgeMessage("loot_distribution_acknowledged")
 			bca.SendSynchronousMessage(ackMsg, msg.GetSender())
@@ -426,6 +429,7 @@ func (bca *BaseGameAgent) HandleCustomMessage(msg *CustomMessage) {
 				// Dictator decides loot distribution unilaterally
 				lootWinner := bca.DecideDictatorWinner("loot_distribution", bca.TeamLeaderLootOptions[:])
 				fmt.Printf("Dictator %s: Deciding loot distribution: %s\n", bca.Name, bca.TeamLeaderLootOptions[lootWinner])
+
 				lootConfirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", lootWinner)
 				bca.BroadcastSynchronousMessage(lootConfirmMsg)
 
@@ -595,7 +599,7 @@ func (bca *BaseGameAgent) HandleCustomMessage(msg *CustomMessage) {
 						fmt.Printf("Dictator %s: Deciding loot distribution: %s\n", bca.Name, bca.TeamLeaderLootOptions[lootWinner])
 						lootConfirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", lootWinner)
 						bca.BroadcastSynchronousMessage(lootConfirmMsg)
-
+						bca.LootChosenRule = bca.TeamLeaderLootOptions[lootWinner]
 						// Dictator decides penalty unilaterally
 						penaltyWinner := bca.DecideDictatorWinner("penalty", bca.TeamLeaderPenaltyOptions[:])
 						fmt.Printf("Dictator %s: Deciding penalty: %s\n", bca.Name, bca.TeamLeaderPenaltyOptions[penaltyWinner])
