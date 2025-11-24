@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math/rand"
 	"sort"
+
+	"github.com/jfgavin/SOMAS-CW-2025/infra"
 )
 
 // create messages
@@ -139,8 +141,8 @@ func (bca *BaseGameAgent) HandleReplyPlayerNominationMessage(msg *ReplyPlayerNom
 				}
 			}
 
-			// if chairPhase1Ready is 4, signal to server
-			if bca.ChairPhase1Ready == 4 {
+			// if chairPhase1Ready is NumAgents, signal to server
+			if bca.ChairPhase1Ready == infra.NumAgents {
 				fmt.Printf("Chair %s: All controllers have acknowledged their roles.\n", bca.Name)
 				// signal to server that nomination phase is complete
 				bca.SignalMessagingComplete()

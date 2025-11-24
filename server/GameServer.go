@@ -239,7 +239,7 @@ func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 
 	// in loop, check for state of chairAgent, when count is done, print results
 	for {
-		if chairAgent.GetChairPhase1Ready() == 4 {
+		if chairAgent.GetChairPhase1Ready() == infra.NumAgents {
 			// all replies received
 			break
 		}
@@ -885,11 +885,23 @@ func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
 
 	for i := 0; i < infra.NumAgents; i++ {
 		tile := startTiles[i]
+		var ga agents.IGameAgent
 
 		// Initialise hero and agent
 		// Note: Hero (re)assignment every round is done in PrepareNewGame
+
+		// Initializing different agents for each group
+		switch i {
+		case 0:
+			ga = agents.GetGroup1Agent(serv, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
+		case 1:
+			ga = agents.GetGroup2Agent(serv, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
+		case 2:
+			ga = agents.GetGroup3Agent(serv, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
+		default:
+			ga = agents.GetUserGameAgent(serv, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
+		}
 		var hero hero.IHero = hero.GetBaseHero(tile, names[i])
-		var ga agents.IGameAgent = agents.GetUserGameAgent(serv, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
 		ga.SetAssignedHero(hero)
 		if uga, ok := ga.(*agents.UserGameAgent); ok {
 			// Agents know all exits and shops from the start (they can see the mall layout)
