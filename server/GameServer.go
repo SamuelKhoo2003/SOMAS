@@ -257,7 +257,7 @@ func (serv *GameServer) eligibleAgentsForEntry() []agents.IGameAgent {
 	}
 	result := []agents.IGameAgent{}
 	for _, ag := range serv.GetAgentMap() {
-		if ag.GetLootBalance() > serv.entryCost {
+		if ag.GetLootBalance() >= serv.entryCost {
 			result = append(result, ag)
 		}
 	}
@@ -860,7 +860,7 @@ func (serv *GameServer) CheckLootShopInteractions() {
 
 func (serv *GameServer) finalizeEconomy(gameWon bool, iterationIdx, gameIdx int) {
 	if !gameWon {
-		fmt.Println("Burning all loot and energy after loss.")
+		fmt.Println("Clearing hero loot and energy after loss (agent balances retained).")
 		serv.burnAllEconomy()
 		serv.iterationForfeit = true
 		return
@@ -876,11 +876,10 @@ func (serv *GameServer) finalizeEconomy(gameWon bool, iterationIdx, gameIdx int)
 
 func (serv *GameServer) burnAllEconomy() {
 	for _, ag := range serv.GetAgentMap() {
-		ag.SetLootBalance(0)
 		ag.SetEnergyBalance(0)
 		if h := ag.GetAssignedHero(); h != nil {
 			h.ResetLoot()
-			h.SetEnergy(0)
+			h.SetEnergy(0) // Just to make sure :)
 			h.SetExited(true)
 		}
 	}
@@ -1018,7 +1017,7 @@ func (serv *GameServer) fundEnergyForPhase2() bool {
 	insufficient := false
 	for _, ag := range serv.GetAgentMap() {
 		loot := ag.GetLootBalance()
-		if loot <= serv.entryCost {
+		if loot < serv.entryCost {
 			fmt.Printf("Agent %s cannot afford entry cost %d; skipping funding.\n", ag.GetName(), serv.entryCost)
 			insufficient = true
 			continue

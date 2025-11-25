@@ -8,7 +8,7 @@ const (
 	// DefaultInitialLoot is the starting amount of loot each agent owns.
 	DefaultInitialLoot = 100
 	// DefaultEntryCost is the loot that must be paid to join a match in Phase 2.
-	DefaultEntryCost = 70
+	DefaultEntryCost = 45
 	// LootToEnergyRate controls how much energy an agent receives per loot paid to enter.
 	LootToEnergyRate = 1
 	// EnergyToLootRate controls how much loot an agent receives per leftover energy at settlement.
