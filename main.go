@@ -1,11 +1,49 @@
 package main
 
-import gameServer "github.com/jfgavin/SOMAS-CW-2025/server"
+import (
+	"flag"
+	"fmt"
+
+	"github.com/jfgavin/SOMAS-CW-2025/infra"
+	gameServer "github.com/jfgavin/SOMAS-CW-2025/server"
+)
 
 // "go run ."
 func main() {
-	// create server from constructor
-	serv := gameServer.MakeGameServer(1, 1) // 2 iterations, 1 game per iteration
+	iterations := flag.Int("iterations", 2, "Number of iterations to run")
+	gamesPerIteration := flag.Int("games", 1, "Games per iteration")
+	showLoot := flag.Bool("show-loot", false, "Show agent loot balances and exit")
+	listAgents := flag.Bool("agents.list", false, "List all agents and their loot balances")
+	resetLoot := flag.Int("agents.reset-loot", -1, "Reset all agent loot to this value and exit")
+	entryCost := flag.Int("entry-cost", infra.DefaultEntryCost, "Loot entry cost to join a match")
+	initialLoot := flag.Int("initial-loot", infra.DefaultInitialLoot, "Initial loot each agent starts with")
+	flag.Parse()
+
+	// management-only flags skip the live simulation
+	runGame := !(*showLoot || *listAgents || *resetLoot >= 0)
+	connectSocket := runGame
+
+	serv := gameServer.MakeGameServerWithSocket(*iterations, *gamesPerIteration, connectSocket)
+	serv.InitialiseEconomy(*entryCost, *initialLoot)
+
+	if *resetLoot >= 0 {
+		serv.ResetAllLoot(*resetLoot)
+	}
+
+	if *listAgents || *showLoot {
+		fmt.Println("Agent balances:")
+		for _, bal := range serv.ListAgentBalances() {
+			fmt.Printf("- %s: loot=%d energy=%d\n", bal.Name, bal.Loot, bal.Energy)
+		}
+		if *showLoot || *listAgents {
+			return
+		}
+	}
+
+	if !runGame {
+		return
+	}
+
 	// toggle verbose logging of messaging stats
 	serv.ReportMessagingDiagnostics()
 	// begin simulator

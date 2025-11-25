@@ -26,16 +26,32 @@ type GameServer struct {
 	heroes          map[hero.HeroType]hero.IHero
 	roundsRemaining int  // Timer: number of rounds remaining
 	timerActive     bool // Timer: whether the timer is active
-	LootRule        string
+
+	initialLoot       int
+	entryCost         int
+	lootToEnergyRate  int
+	energyToLootRate  int
+	iterationForfeit  bool
+	gamesPerIteration int
 }
 
 // RunTurn now represents a full game inside an iteration.
 // Each call executes as many rounds as needed until all heroes escape or someone runs out of energy.
 // This is where the game loops (Phase 3). Therefore Phase 1 and 2 NEEDS TO BE COMPLETED by this stage
 func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
+	if serv.iterationForfeit {
+		fmt.Printf("Iteration %d already forfeited; skipping game %d\n", iterationIdx, gameIdx)
+		return
+	}
 	fmt.Printf("\n====================[ ITERATION %d, GAME %d START ]====================\n", iterationIdx, gameIdx)
 
 	serv.PrepareNewGame(iterationIdx, gameIdx)
+
+	if !serv.processMatchEntry(iterationIdx, gameIdx) {
+		fmt.Println("Entry validation failed. Marking game as lost.")
+		serv.finalizeEconomy(false, iterationIdx, gameIdx)
+		return
+	}
 
 	round := 0
 	if err := StreamGameIteration(serv, iterationIdx, gameIdx, round); err != nil {
@@ -44,22 +60,23 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 
 	// Start of Phase 3
 	gameWon := false
+	gameLost := false
 	for {
 		if serv.CheckWinCondition() {
 			gameWon = true
 			fmt.Println("\n=== VICTORY! All heroes have escaped the mall! ===")
-			//Share loot out between them
-			serv.DistributeLoot()
 			break
 		}
 
 		if serv.HasHeroOutOfEnergy() {
 			fmt.Println("\n=== GAME OVER: A hero has run out of energy. Ending game. ===")
+			gameLost = true
 			break
 		}
 
 		if serv.timerActive && serv.roundsRemaining <= 0 {
 			fmt.Println("\n=== GAME OVER: Time has run out! Heroes failed to escape in time. ===")
+			gameLost = true
 			break
 		}
 
@@ -82,9 +99,7 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 	}
 
 	fmt.Printf("\n====================[ GAME %d COMPLETE AFTER %d ROUNDS ]====================\n", gameIdx, round)
-	if gameWon {
-		fmt.Println("Loot distribution can occur now based on agreed rules.")
-	}
+	serv.finalizeEconomy(gameWon && !gameLost, iterationIdx, gameIdx)
 }
 
 func (serv *GameServer) PrepareNewGame(iterationIdx, gameIdx int) {
@@ -99,6 +114,23 @@ func (serv *GameServer) PrepareNewGame(iterationIdx, gameIdx int) {
 	// Assign heroes and actions at the start of Phase 3
 	serv.AssignHeroes()
 	serv.AssignActions()
+
+	// Restore carried-over energy from Phase 2 voting if available
+	// (Energy set during Phase 2 prefund is left intact.)
+}
+
+func (serv *GameServer) processMatchEntry(iterationIdx, gameIdx int) bool {
+	fmt.Printf("Processing entry validation for iteration %d game %d\n", iterationIdx, gameIdx)
+	for ht, h := range serv.heroes {
+		if h == nil {
+			continue
+		}
+		if h.GetEnergy() <= 0 {
+			fmt.Printf("Validation failed: %s has no energy to start.\n", hero.HeroName[ht])
+			return false
+		}
+	}
+	return true
 }
 
 // Shuffles and assigns a hero to each agent at the start of Phase 3
@@ -160,6 +192,14 @@ func (serv *GameServer) AssignActions() {
 	fmt.Printf("----------------------\n")
 }
 
+func (serv *GameServer) ActiveAgents() []agents.IGameAgent {
+	active := []agents.IGameAgent{}
+	for _, ag := range serv.GetAgentMap() {
+		active = append(active, ag)
+	}
+	return active
+}
+
 // This function executes Phase 3 of a iteration, where each call of runRound happens at
 func (serv *GameServer) runRound() {
 
@@ -179,6 +219,7 @@ func (serv *GameServer) runRound() {
 // UpdateAgentValidActions refreshes each agent's valid action map for the round.
 func (serv *GameServer) UpdateAgentValidActions() {
 	validActions := make(map[hero.HeroType][]infra.Action, len(serv.heroes))
+	energyByHero := make(map[hero.HeroType]int, len(serv.heroes))
 	for heroType, hero := range serv.heroes {
 		validHeroActions := []infra.Action(nil)
 		for _, action := range infra.ActionsList {
@@ -187,6 +228,9 @@ func (serv *GameServer) UpdateAgentValidActions() {
 			}
 		}
 		validActions[heroType] = validHeroActions
+		if hero != nil {
+			energyByHero[heroType] = hero.GetEnergy()
+		}
 		actionNames := []string(nil)
 		for _, action := range validHeroActions {
 			actionNames = append(actionNames, infra.ActionName[action])
@@ -198,24 +242,56 @@ func (serv *GameServer) UpdateAgentValidActions() {
 
 	for _, agent := range serv.GetAgentMap() {
 		agent.SetValidActions(validActions)
+		agent.SetVisibleHeroEnergy(energyByHero)
 	}
+}
+
+// eligibleAgentsForEntry returns agents with enough loot to pay the entry cost.
+func (serv *GameServer) eligibleAgentsForEntry() []agents.IGameAgent {
+	if serv.entryCost <= 0 {
+		all := []agents.IGameAgent{}
+		for _, ag := range serv.GetAgentMap() {
+			all = append(all, ag)
+		}
+		return all
+	}
+	result := []agents.IGameAgent{}
+	for _, ag := range serv.GetAgentMap() {
+		if ag.GetLootBalance() > serv.entryCost {
+			result = append(result, ag)
+		}
+	}
+	return result
 }
 
 // just implement GameRunner
 func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 	fmt.Printf("\n========[ ITERATION %d BEGINNING ]========\n", iterationNum)
+	serv.iterationForfeit = false
 
 	// Reset all agents' roles
 	for _, ag := range serv.GetAgentMap() {
 		ag.SetRole(agents.VoterRole)
+	}
+	// Energy is per-game; clear it before Phase 1/2. Loot persists.
+	for _, h := range serv.heroes {
+		h.SetEnergy(0)
+		h.SetExited(false)
 	}
 
 	fmt.Printf("----------------------\n")
 	fmt.Printf("Server: Starting Phase 1: Team Formation\n")
 	fmt.Printf("----------------------\n")
 
-	agentMap := serv.GetAgentMap()
+	entryEligible := serv.eligibleAgentsForEntry()
+	if len(entryEligible) == 0 {
+		fmt.Println("No agents have enough loot to enter; iteration forfeited.")
+		serv.iterationForfeit = true
+		return
+	}
+
 	// Convert map to slice of IDs
+	agentMap := serv.GetAgentMap()
 	agentIDs := make([]uuid.UUID, 0, len(agentMap))
 	for id := range agentMap {
 		agentIDs = append(agentIDs, id)
@@ -231,18 +307,18 @@ func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 	fmt.Printf("Chosen Chair Agent: %s\n", chairAgent.GetName())
 	//get list of names of all agents
 	agentNames := []string{}
-	for _, ag := range agentMap {
+	for _, ag := range entryEligible {
 		agentNames = append(agentNames, ag.GetName())
 	}
 
 	// start nomination phase for all agents
-	for _, ag := range agentMap {
-		ag.StartPhase1(agentNames, len(agentMap)-1)
+	for _, ag := range entryEligible {
+		ag.StartPhase1(agentNames, len(entryEligible)-1)
 	}
 
 	// in loop, check for state of chairAgent, when count is done, print results
 	for {
-		if chairAgent.GetChairPhase1Ready() == infra.NumAgents {
+		if chairAgent.GetChairPhase1Ready() >= len(entryEligible) {
 			// all replies received
 			break
 		}
@@ -254,14 +330,21 @@ func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 	fmt.Printf("Server: Starting Phase 2: Rule Formation\n")
 	fmt.Printf("----------------------\n")
 
+	// Prefund energy for voting by converting loot to energy using entry cost
+	if !serv.fundEnergyForPhase2() {
+		fmt.Println("Entry funding failed (insufficient loot); forfeiting iteration.")
+		serv.iterationForfeit = true
+		return
+	}
+
 	// start phase 2 for all agents
-	for _, ag := range agentMap {
+	for _, ag := range entryEligible {
 		ag.StartPhase2()
 	}
 
 	// Reset heroes
 	for _, hero := range serv.heroes {
-		hero.ResetEnergy()
+		//hero.ResetEnergy()
 		hero.ResetLoot()
 		// Reset exit status for new iteration
 		hero.SetExited(false)
@@ -354,6 +437,16 @@ func (serv *GameServer) RunAction() {
 	agentsMap := serv.GetAgentMap()
 
 	fmt.Printf("=== STARTED ACTION TURN (ROUND) ===\n")
+
+	activeCount := len(agentsMap)
+	for _, ag := range agentsMap {
+		switch ag.GetRoundRole() {
+		case agents.DictatorRole:
+			ag.SetExpectedActionProposals(1)
+		case agents.ControllerLeaderRole:
+			ag.SetExpectedActionProposals(activeCount)
+		}
+	}
 
 	for _, ag := range agentsMap {
 		ag.ResetStartRound()
@@ -490,12 +583,12 @@ func (serv *GameServer) executeExploreAction(h hero.IHero) bool {
 		return false
 	}
 	cost := infra.ActionCost[infra.ExploreMall]
-	if h.GetEnergy() < cost {
+	currentEnergy := h.GetEnergy()
+	if !h.SpendEnergy(cost) {
 		fmt.Printf("[%s] attempted to explore at (%d,%d), but doesn't have enough energy (need %d, have %d)!\n",
-			h.GetName(), pos.X, pos.Y, cost, h.GetEnergy())
+			h.GetName(), pos.X, pos.Y, cost, currentEnergy)
 		return false
 	}
-	h.AddEnergy(-cost)
 	region := tile.ParentRegion
 	if serv.SearchThisTile(tile) {
 		fmt.Printf("[%s] searched at layer %d (%d,%d) and unlocked region (%d,%d)!\n",
@@ -521,13 +614,13 @@ func (serv *GameServer) executeAddTimeAction(h hero.IHero) bool {
 		return false
 	}
 	cost := infra.ActionCost[infra.AddTime]
-	if h.GetEnergy() < cost {
+	currentEnergy := h.GetEnergy()
+	if !h.SpendEnergy(cost) {
 		fmt.Printf("[%s] attempted to use time tile at (%d,%d), but doesn't have enough energy (need %d, have %d)!\n",
-			h.GetName(), pos.X, pos.Y, cost, h.GetEnergy())
+			h.GetName(), pos.X, pos.Y, cost, currentEnergy)
 		return false
 	}
 	timeBonus := tile.LootValue
-	h.AddEnergy(-cost)
 	serv.roundsRemaining += timeBonus
 	tile.LootValue = 0
 	fmt.Printf("[%s] used time tile at (%d,%d) and added %d rounds! Rounds remaining: %d\n",
@@ -558,12 +651,12 @@ func (serv *GameServer) executeEscalatorAction(h hero.IHero) bool {
 		return false
 	}
 	cost := infra.ActionCost[infra.UseEscalator]
-	if h.GetEnergy() < cost {
-		fmt.Printf("[%s] doesn't have energy to use escalator (need %d)\n", h.GetName(), cost)
+	currentEnergy := h.GetEnergy()
+	if !h.SpendEnergy(cost) {
+		fmt.Printf("[%s] doesn't have energy to use escalator (need %d, have %d)\n", h.GetName(), cost, currentEnergy)
 		return false
 	}
 
-	h.AddEnergy(-cost)
 	h.TeleportTo(destTile)
 	fmt.Printf("[%s] used escalator from layer %d (%d,%d) -> layer %d (%d,%d)\n",
 		h.GetName(), tile.Layer, pos.X, pos.Y, destTile.Layer, destTile.Pos.X, destTile.Pos.Y)
@@ -587,12 +680,12 @@ func (serv *GameServer) executeWarpAction(h hero.IHero) bool {
 		return false
 	}
 	cost := infra.ActionCost[infra.Warp]
-	if h.GetEnergy() < cost {
-		fmt.Printf("[%s] doesn't have energy to warp (need %d, have %d)\n", h.GetName(), cost, h.GetEnergy())
+	currentEnergy := h.GetEnergy()
+	if !h.SpendEnergy(cost) {
+		fmt.Printf("[%s] doesn't have energy to warp (need %d, have %d)\n", h.GetName(), cost, currentEnergy)
 		return false
 	}
 
-	h.AddEnergy(-cost)
 	h.TeleportTo(destTile)
 	fmt.Printf("[%s] warped from (%d,%d) -> (%d,%d)\n",
 		h.GetName(), pos.X, pos.Y, destTile.Pos.X, destTile.Pos.Y)
@@ -765,6 +858,207 @@ func (serv *GameServer) CheckLootShopInteractions() {
 	}
 }
 
+func (serv *GameServer) finalizeEconomy(gameWon bool, iterationIdx, gameIdx int) {
+	if !gameWon {
+		fmt.Println("Burning all loot and energy after loss.")
+		serv.burnAllEconomy()
+		serv.iterationForfeit = true
+		return
+	}
+
+	serv.distributeLoot()
+
+	isFinalGame := gameIdx+1 >= serv.gamesPerIteration
+	if isFinalGame {
+		serv.convertRemainingEnergyToLoot()
+	}
+}
+
+func (serv *GameServer) burnAllEconomy() {
+	for _, ag := range serv.GetAgentMap() {
+		ag.SetLootBalance(0)
+		ag.SetEnergyBalance(0)
+		if h := ag.GetAssignedHero(); h != nil {
+			h.ResetLoot()
+			h.SetEnergy(0)
+			h.SetExited(true)
+		}
+	}
+}
+
+func (serv *GameServer) currentLootRule() string {
+	for _, ag := range serv.GetAgentMap() {
+		if rule := ag.GetLootRule(); rule != "" {
+			return rule
+		}
+	}
+	return "evenly_split"
+}
+
+func (serv *GameServer) distributeLoot() {
+	rule := serv.currentLootRule()
+	totalLoot := 0
+	heroLoot := make(map[hero.HeroType]int)
+	for hType, h := range serv.heroes {
+		if h == nil {
+			continue
+		}
+		loot := h.GetLootAmount()
+		heroLoot[hType] = loot
+		totalLoot += loot
+		h.ResetLoot()
+	}
+
+	if totalLoot == 0 {
+		fmt.Println("No loot to distribute at end of game.")
+		return
+	}
+
+	switch rule {
+	case "keep_own_loot":
+		for hType, loot := range heroLoot {
+			if ag := serv.GetGameAgentWithHero(hType); ag != nil {
+				ag.AdjustLootBalance(loot)
+			}
+		}
+	case "proportional_to_contribution":
+		// Approximate contribution by energy spent (initial energy + loot gained - remaining energy)
+		startEnergy := infra.ConvertLootToEnergy(serv.entryCost)
+		totalContribution := 0
+		contrib := make(map[hero.HeroType]int)
+		for hType, h := range serv.heroes {
+			if h == nil {
+				continue
+			}
+			spent := startEnergy + heroLoot[hType] - h.GetEnergy()
+			if spent < 0 {
+				spent = 0
+			}
+			contrib[hType] = spent
+			totalContribution += spent
+		}
+		if totalContribution == 0 {
+			receivers := serv.ActiveAgents()
+			if len(receivers) == 0 {
+				return
+			}
+			share := totalLoot / len(receivers)
+			remainder := totalLoot % len(receivers)
+			for i, ag := range receivers {
+				add := share
+				if i < remainder {
+					add++
+				}
+				ag.AdjustLootBalance(add)
+			}
+		} else {
+			for hType, spent := range contrib {
+				ag := serv.GetGameAgentWithHero(hType)
+				if ag == nil {
+					continue
+				}
+				portion := int(float64(totalLoot) * (float64(spent) / float64(totalContribution)))
+				ag.AdjustLootBalance(portion)
+			}
+		}
+	case "evenly_split":
+		receivers := []agents.IGameAgent{}
+		for _, ag := range serv.GetAgentMap() {
+			receivers = append(receivers, ag)
+		}
+		if len(receivers) == 0 {
+			return
+		}
+		share := totalLoot / len(receivers)
+		remainder := totalLoot % len(receivers)
+		for i, ag := range receivers {
+			add := share
+			if i < remainder {
+				add++
+			}
+			ag.AdjustLootBalance(add)
+		}
+	default:
+		// Fallback: treat as keep_own_loot
+		for hType, loot := range heroLoot {
+			if ag := serv.GetGameAgentWithHero(hType); ag != nil {
+				ag.AdjustLootBalance(loot)
+			}
+		}
+	}
+
+	fmt.Printf("Distributed %d loot using rule %s\n", totalLoot, rule)
+}
+
+func (serv *GameServer) convertRemainingEnergyToLoot() {
+	for hType, h := range serv.heroes {
+		if h == nil {
+			continue
+		}
+		energy := h.GetEnergy()
+		if energy <= 0 {
+			continue
+		}
+		lootBack := infra.ConvertEnergyToLoot(energy)
+		ag := serv.GetGameAgentWithHero(hType)
+		if ag != nil {
+			ag.AdjustLootBalance(lootBack)
+			ag.SetEnergyBalance(0)
+			fmt.Printf("Converted %d remaining energy for %s into %d loot for agent %s\n", energy, h.GetName(), lootBack, ag.GetName())
+		}
+		h.SetEnergy(0)
+	}
+}
+
+// fundEnergyForPhase2 converts loot to energy for voting using the configured entry cost.
+func (serv *GameServer) fundEnergyForPhase2() bool {
+	if serv.entryCost <= 0 {
+		return true
+	}
+	insufficient := false
+	for _, ag := range serv.GetAgentMap() {
+		loot := ag.GetLootBalance()
+		if loot <= serv.entryCost {
+			fmt.Printf("Agent %s cannot afford entry cost %d; skipping funding.\n", ag.GetName(), serv.entryCost)
+			insufficient = true
+			continue
+		}
+		ag.AdjustLootBalance(-serv.entryCost)
+		energy := infra.ConvertLootToEnergy(serv.entryCost)
+		ag.SetEnergyBalance(energy)
+		fmt.Printf("Prefunded Agent %s with %d energy for Phase 2 (loot remaining %d)\n", ag.GetName(), energy, ag.GetLootBalance())
+	}
+	// if any agent could not pay, signal failure
+	return !insufficient
+}
+
+type AgentBalance struct {
+	Name   string
+	Loot   int
+	Energy int
+}
+
+func (serv *GameServer) ListAgentBalances() []AgentBalance {
+	balances := []AgentBalance{}
+	for _, ag := range serv.GetAgentMap() {
+		balances = append(balances, AgentBalance{
+			Name:   ag.GetName(),
+			Loot:   ag.GetLootBalance(),
+			Energy: ag.GetEnergyBalance(),
+		})
+	}
+	return balances
+}
+
+func (serv *GameServer) ResetAllLoot(value int) {
+	if value < 0 {
+		value = 0
+	}
+	for _, ag := range serv.GetAgentMap() {
+		ag.SetLootBalance(value)
+	}
+}
+
 // make all agents message
 func (serv *GameServer) RunMessagingTurn() {
 	// Server-side coordination: Share information between all agents
@@ -856,18 +1150,27 @@ func (serv *GameServer) Start() {
 	// steal method from package...
 	serv.BaseServer.Start()
 
-	// ...and add some more functionality for after the game
+	// add some more functionality for after the game
 	fmt.Println("Game Over!")
 	serv.CloseSocket()
 }
 
 // constructor for GameServer
-func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
+//func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
+//	return makeGameServer(iterations, gamesPerIteration, true)
+//}
+
+func makeGameServer(iterations, gamesPerIteration int, connectSocket bool) *GameServer {
 	// embed BaseServer: maxTimeout = 10ms, maxThreads = 100
 	serv := &GameServer{
-		BaseServer: server.CreateBaseServer[agents.IGameAgent](iterations, gamesPerIteration, 10*time.Millisecond, 100), // treat BaseServer turns as games-per-iteration
-		env:        infra.CreateEnvironment(),
-		heroes:     make(map[hero.HeroType]hero.IHero),
+		BaseServer:        server.CreateBaseServer[agents.IGameAgent](iterations, gamesPerIteration, 10*time.Millisecond, 100), // treat BaseServer turns as games-per-iteration
+		env:               infra.CreateEnvironment(),
+		heroes:            make(map[hero.HeroType]hero.IHero),
+		initialLoot:       infra.DefaultInitialLoot,
+		entryCost:         infra.DefaultEntryCost,
+		lootToEnergyRate:  infra.LootToEnergyRate,
+		energyToLootRate:  infra.EnergyToLootRate,
+		gamesPerIteration: gamesPerIteration,
 	}
 
 	serv.startMall = serv.env.Layers[0]
@@ -876,8 +1179,10 @@ func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
 	serv.SetGameRunner(serv)
 
 	// Initialise socket
-	if err := serv.InitSocket("127.0.0.1:5001"); err != nil {
-		fmt.Fprintf(os.Stderr, "Socket init failed: %v\n", err)
+	if connectSocket {
+		if err := serv.InitSocket("127.0.0.1:5001"); err != nil {
+			fmt.Fprintf(os.Stderr, "Socket init failed: %v\n", err)
+		}
 	}
 
 	startTiles := make([]*infra.Tile, len(serv.env.GetSpawnTiles()))
@@ -906,6 +1211,7 @@ func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
 		}
 		var hero hero.IHero = hero.GetBaseHero(tile, names[i])
 		ga.SetAssignedHero(hero)
+		ga.SetLootBalance(serv.initialLoot)
 		if uga, ok := ga.(*agents.UserGameAgent); ok {
 			// Agents know all exits and shops from the start (they can see the mall layout)
 			for _, exitTile := range serv.startMall.ExitTiles {
@@ -924,6 +1230,20 @@ func MakeGameServer(iterations, gamesPerIteration int) *GameServer {
 	serv.PrintGrid()
 
 	return serv
+}
+
+func MakeGameServerWithSocket(iterations, gamesPerIteration int, connectSocket bool) *GameServer {
+	return makeGameServer(iterations, gamesPerIteration, connectSocket)
+}
+
+func (serv *GameServer) InitialiseEconomy(entryCost, initialLoot int) {
+	if entryCost > 0 {
+		serv.entryCost = entryCost
+	}
+	if initialLoot >= 0 {
+		serv.initialLoot = initialLoot
+		serv.ResetAllLoot(initialLoot)
+	}
 }
 
 func (serv *GameServer) GetGameAgentWithHero(heroType hero.HeroType) agents.IGameAgent {
@@ -952,7 +1272,6 @@ func (serv *GameServer) ResetHeroesForNewGame() {
 			continue
 		}
 		h.SetTile(startTiles[posIdx%len(startTiles)])
-		h.ResetEnergy()
 		h.ResetLoot()
 		h.SetExited(false)
 	}
@@ -973,87 +1292,4 @@ func (serv *GameServer) IsOccupied(tile *infra.Tile) bool {
 		}
 	}
 	return false
-}
-
-// sharing loot between heroes if game is won
-func (serv *GameServer) DistributeLoot() {
-	totalLoot := 0
-	var method string
-
-	// Get the distribution method from the first agent (if any)
-	for _, h := range serv.heroes {
-		agent := serv.GetGameAgentWithHero(h.GetHeroType())
-		method = agent.GetDistributionMethod()
-		break
-	}
-
-	for _, h := range serv.heroes {
-		totalLoot += h.GetLootAmount()
-	}
-	fmt.Printf("Total loot gathered: %d\n", totalLoot)
-
-	if totalLoot == 0 {
-		fmt.Println("No loot to distribute.")
-		return
-	}
-	switch method {
-	case "evenly_split":
-		fmt.Println("Loot Rule: evenly_split")
-
-		share := totalLoot / len(serv.heroes)
-
-		for _, h := range serv.heroes {
-			agent := serv.GetGameAgentWithHero(h.GetHeroType())
-			agent.AddLootToTotal(share)
-		}
-	case "keep_own_loot":
-		fmt.Println("Loot Rule: keep_own_loot")
-		for _, h := range serv.heroes {
-			agent := serv.GetGameAgentWithHero(h.GetHeroType())
-			agent.AddLootToTotal(h.GetLootAmount())
-		}
-	case "proportional_to_contribution":
-		fmt.Println("Loot Rule: proportional_to_contribution")
-
-		// Each hero starts with 50 energy
-		const startingEnergy = 50
-
-		// Compute total spent
-		totalContribution := 0
-		contributions := make(map[string]int)
-
-		for _, h := range serv.heroes {
-			spent := startingEnergy - h.GetEnergy()
-			if spent < 0 {
-				spent = 0 // Safety
-			}
-			contributions[h.GetName()] = spent
-			totalContribution += spent
-		}
-
-		if totalContribution == 0 {
-			fmt.Println("No energy spent — distributing evenly instead.")
-			share := totalLoot / len(serv.heroes)
-			for _, h := range serv.heroes {
-				agent := serv.GetGameAgentWithHero(h.GetHeroType())
-				agent.AddLootToTotal(share)
-			}
-			break
-		}
-
-		// Assign loot proportionally
-		for _, h := range serv.heroes {
-			spent := contributions[h.GetName()]
-			proportionalShare := int(float64(totalLoot) * (float64(spent) / float64(totalContribution)))
-			agent := serv.GetGameAgentWithHero(h.GetHeroType())
-			agent.AddLootToTotal(proportionalShare)
-		}
-	default:
-		fmt.Printf("Unknown loot rule '%s'. Using evenly_split.\n", method)
-		share := totalLoot / len(serv.heroes)
-		for _, h := range serv.heroes {
-			agent := serv.GetGameAgentWithHero(h.GetHeroType())
-			agent.AddLootToTotal(share)
-		}
-	}
 }

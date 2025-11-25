@@ -1,14 +1,20 @@
+import argparse
 import json
 import socket
 import pygame
 import subprocess
 import os
+import sys
 from pathlib import Path
 
 # ---------------------------
 # Assert CI mode
 # ---------------------------
 CI_MODE = os.environ.get("CI", "false").lower() == "true"
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--show-loot", action="store_true", help="Render agent loot balances without running a match")
+args = parser.parse_args()
 
 
 # ---------------------------
@@ -70,6 +76,38 @@ floor_image = TILE_IMAGES["floor"]
 # ---------------------------
 HOST = "127.0.0.1"
 PORT = 5001
+
+if args.show_loot:
+    loot_output = subprocess.check_output(["./SOMAS-CW-2025", "--show-loot"]).decode("utf-8")
+    loot_entries = []
+    for line in loot_output.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("- "):
+            body = stripped[2:]
+            if ":" in body:
+                name_part, rest = body.split(":", 1)
+                loot_token = rest.split("loot=")
+                if len(loot_token) > 1:
+                    loot_value = loot_token[1].split()[0]
+                    loot_entries.append((name_part.strip(), loot_value))
+
+    running = True
+    while running:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+        screen.fill((30, 30, 30))
+        title = font.render("Agent Loot Balances", True, (255, 255, 255))
+        screen.blit(title, (40, 40))
+        for idx, entry in enumerate(loot_entries):
+            line = font.render(f"{entry[0]}: {entry[1]} loot", True, (255, 255, 0))
+            screen.blit(line, (40, 100 + idx * 40))
+        pygame.display.flip()
+        clock.tick(30)
+        if CI_MODE:
+            break
+    pygame.quit()
+    sys.exit(0)
 
 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 sock.bind((HOST, PORT))

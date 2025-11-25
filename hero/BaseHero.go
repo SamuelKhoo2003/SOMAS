@@ -36,6 +36,13 @@ func (h *BaseHero) ResetEnergy() {
 	h.energy = infra.StartingEnergy
 }
 
+func (h *BaseHero) SetEnergy(amount int) {
+	if amount < 0 {
+		amount = 0
+	}
+	h.energy = amount
+}
+
 func (h *BaseHero) HasLoot() bool {
 	return h.loot > 0
 }
@@ -69,9 +76,21 @@ func (h *BaseHero) GetEnergy() int {
 
 func (h *BaseHero) AddEnergy(amount int) {
 	h.energy += amount
-	if h.energy > infra.StartingEnergy {
-		h.energy = infra.StartingEnergy
+	if h.energy < 0 {
+		h.energy = 0
 	}
+}
+
+func (h *BaseHero) SpendEnergy(cost int) bool {
+	if cost <= 0 {
+		return true
+	}
+	if h.energy < cost {
+		return false
+	}
+
+	h.energy -= cost
+	return true
 }
 
 // This should be called in the agent interface
@@ -87,20 +106,22 @@ func (h *BaseHero) DoMovement(movementDir infra.Direction) {
 		return
 	}
 
-	if h.energy > 0 {
-		mall := h.tile.ParentRegion.ParentMall
+	moveCost := infra.ActionCost[infra.MoveNorth] // all movements share the same cost
+	if !h.SpendEnergy(moveCost) {
+		return
+	}
 
-		newPos := (infra.Position{
-			X: h.tile.Pos.X + delta.X,
-			Y: h.tile.Pos.Y + delta.Y,
-		}).BoundToGrid()
+	mall := h.tile.ParentRegion.ParentMall
 
-		newTile := mall.GetTile(newPos)
+	newPos := (infra.Position{
+		X: h.tile.Pos.X + delta.X,
+		Y: h.tile.Pos.Y + delta.Y,
+	}).BoundToGrid()
 
-		if newTile.ParentRegion.Unlocked {
-			h.tile = newTile
-			h.energy--
-		}
+	newTile := mall.GetTile(newPos)
+
+	if newTile.ParentRegion.Unlocked {
+		h.tile = newTile
 	}
 }
 

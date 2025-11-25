@@ -4,8 +4,13 @@ import (
 	"fmt"
 	"math/rand"
 	"sort"
+	"strings"
+)
 
-	"github.com/jfgavin/SOMAS-CW-2025/infra"
+const (
+	EnergyCostBordaVote      = 3
+	EnergyCostSimpleVote     = 2
+	EnergyCostDictatorChoice = 1
 )
 
 // create messages
@@ -43,6 +48,16 @@ func (bca *BaseGameAgent) GetReplyVoteMessage(voteType string, voteOption int) *
 		BaseMessage: bca.CreateBaseMessage(),
 		VoteType:    voteType,
 		VoteOption:  voteOption,
+		OptedOut:    false,
+	}
+}
+
+func (bca *BaseGameAgent) GetReplyVoteOptOutMessage(voteType string) *ReplyVoteMessage {
+	return &ReplyVoteMessage{
+		BaseMessage: bca.CreateBaseMessage(),
+		VoteType:    voteType,
+		VoteOption:  -1,
+		OptedOut:    true,
 	}
 }
 
@@ -75,6 +90,51 @@ func (bca *BaseGameAgent) GetCustomMessage(payload string) *CustomMessage {
 		BaseMessage: bca.CreateBaseMessage(),
 		Payload:     payload,
 	}
+}
+
+// === Energy helpers for voting ===
+func (bca *BaseGameAgent) shouldParticipate(cost int) bool {
+	if bca.hero == nil || bca.hero.HasExited() {
+		return false
+	}
+	energy := bca.GetEnergyBalance()
+	if energy < cost {
+		return false
+	}
+	// Keep at least 1 energy buffer so agents can still act.
+	return (energy - cost) >= 1
+}
+
+func (bca *BaseGameAgent) spendEnergyForVote(voteType string, cost int) bool {
+	if cost <= 0 {
+		return true
+	}
+	if !bca.shouldParticipate(cost) {
+		fmt.Printf("Agent %s opts out of %s to conserve energy (need %d, have %d)\n", bca.Name, voteType, cost, bca.GetEnergyBalance())
+		return false
+	}
+	if !bca.SpendEnergy(cost) {
+		fmt.Printf("Agent %s could not spend %d energy for %s (remaining %d)\n", bca.Name, cost, voteType, bca.GetEnergyBalance())
+		return false
+	}
+	fmt.Printf("Agent %s spent %d energy for %s (remaining %d)\n", bca.Name, cost, voteType, bca.GetEnergyBalance())
+	return true
+}
+
+func (bca *BaseGameAgent) voteRepliesExpected() int {
+	expected := len(bca.ChairResults)
+	if expected == 0 {
+		expected = 4 // default to original team size
+	}
+	if expected > 0 {
+		expected-- // exclude the leader who will add their own vote later
+	}
+	return expected
+}
+
+func (bca *BaseGameAgent) sendOptOutCustom(voteType string) {
+	msg := bca.GetCustomMessage(fmt.Sprintf("optout:%s", voteType))
+	bca.BroadcastSynchronousMessage(msg)
 }
 
 // handle messages
@@ -141,8 +201,8 @@ func (bca *BaseGameAgent) HandleReplyPlayerNominationMessage(msg *ReplyPlayerNom
 				}
 			}
 
-			// if chairPhase1Ready is NumAgents, signal to server
-			if bca.ChairPhase1Ready == infra.NumAgents {
+			// if chairPhase1Ready is 4, signal to server
+			if bca.ChairPhase1Ready >= len(bca.ChairResults) {
 				fmt.Printf("Chair %s: All controllers have acknowledged their roles.\n", bca.Name)
 				// signal to server that nomination phase is complete
 				bca.SignalMessagingComplete()
@@ -189,6 +249,11 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 	if bca.Role == ControllerRole || bca.Role == ControllerLeaderRole {
 		switch msg.VoteType {
 		case "voting_rules_borda":
+			if !bca.spendEnergyForVote(msg.VoteType, EnergyCostBordaVote) {
+				bca.sendOptOutCustom(msg.VoteType)
+				bca.SignalMessagingComplete()
+				return
+			}
 			// Rank all 3 options using Borda
 			ranking := bca.DecideRulesRanked("voting_rules", msg.VoteOptions)
 			fmt.Printf("Controller %s: Borda ranking for voting rules: %v\n", bca.Name, ranking)
@@ -198,6 +263,11 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 		case "dictator_election_borda":
 			// Only non-leader controllers respond - leader will add their own ranking after collecting others
 			if bca.Role == ControllerRole {
+				if !bca.spendEnergyForVote(msg.VoteType, EnergyCostBordaVote) {
+					bca.sendOptOutCustom(msg.VoteType)
+					bca.SignalMessagingComplete()
+					return
+				}
 				// Rank the 4 controllers for dictator election
 				ranking := bca.RankDictatorCandidates(msg.VoteOptions)
 				fmt.Printf("Controller %s: Borda ranking for dictator: %v\n", bca.Name, ranking)
@@ -206,6 +276,12 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 				bca.SignalMessagingComplete()
 			}
 		case "voting_rules":
+			if !bca.spendEnergyForVote(msg.VoteType, EnergyCostSimpleVote) {
+				replyMsg := bca.GetReplyVoteOptOutMessage(msg.VoteType)
+				bca.BroadcastSynchronousMessage(replyMsg)
+				bca.SignalMessagingComplete()
+				return
+			}
 			voteOption := bca.DecideRulesMajority(msg.VoteType, msg.VoteOptions)
 			fmt.Printf("Controller %s: Voting on rules, selected option %d\n", bca.Name, voteOption)
 			replyMsg := bca.GetReplyVoteMessage(msg.VoteType, voteOption)
@@ -213,12 +289,23 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 			bca.SignalMessagingComplete()
 		case "loot_distribution":
 			if bca.VotingRules == "ranked_choice" {
+				if !bca.spendEnergyForVote(msg.VoteType, EnergyCostBordaVote) {
+					bca.sendOptOutCustom("loot_distribution_borda")
+					bca.SignalMessagingComplete()
+					return
+				}
 				// Use Borda ranking for ranked choice voting
 				ranking := bca.DecideRulesRanked("loot_distribution", msg.VoteOptions)
 				fmt.Printf("Controller %s: Borda ranking for loot distribution: %v\n", bca.Name, ranking)
 				replyMsg := bca.GetReplyBordaRankingMessage("loot_distribution_borda", ranking)
 				bca.BroadcastSynchronousMessage(replyMsg)
 			} else {
+				if !bca.spendEnergyForVote(msg.VoteType, EnergyCostSimpleVote) {
+					replyMsg := bca.GetReplyVoteOptOutMessage(msg.VoteType)
+					bca.BroadcastSynchronousMessage(replyMsg)
+					bca.SignalMessagingComplete()
+					return
+				}
 				// Use simple voting for simple_majority
 				voteOption := bca.DecideRulesMajority(msg.VoteType, msg.VoteOptions)
 				fmt.Printf("Controller %s: Voting on loot distribution, selected option %d\n", bca.Name, voteOption)
@@ -229,12 +316,23 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 			bca.SignalMessagingComplete()
 		case "penalty":
 			if bca.VotingRules == "ranked_choice" {
+				if !bca.spendEnergyForVote(msg.VoteType, EnergyCostBordaVote) {
+					bca.sendOptOutCustom("penalty_borda")
+					bca.SignalMessagingComplete()
+					return
+				}
 				// Use Borda ranking for ranked choice voting
 				ranking := bca.DecideRulesRanked("penalty", msg.VoteOptions)
 				fmt.Printf("Controller %s: Borda ranking for penalty: %v\n", bca.Name, ranking)
 				replyMsg := bca.GetReplyBordaRankingMessage("penalty_borda", ranking)
 				bca.BroadcastSynchronousMessage(replyMsg)
 			} else {
+				if !bca.spendEnergyForVote(msg.VoteType, EnergyCostSimpleVote) {
+					replyMsg := bca.GetReplyVoteOptOutMessage(msg.VoteType)
+					bca.BroadcastSynchronousMessage(replyMsg)
+					bca.SignalMessagingComplete()
+					return
+				}
 				// Use simple voting for simple_majority
 				voteOption := bca.DecideRulesMajority(msg.VoteType, msg.VoteOptions)
 				fmt.Printf("Controller %s: Voting on penalty, selected option %d\n", bca.Name, voteOption)
@@ -249,13 +347,22 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 		// Dictator decides unilaterally for all votes
 		switch msg.VoteType {
 		case "loot_distribution":
+			spent := bca.spendEnergyForVote(msg.VoteType, EnergyCostDictatorChoice)
+			if !spent {
+				fmt.Printf("Dictator %s: deciding loot distribution without energy cost (auto opt-in)\n", bca.Name)
+			}
 			winner := bca.DecideDictatorWinner("loot_distribution", msg.VoteOptions)
 			fmt.Printf("Dictator %s: Deciding loot distribution: %s\n", bca.Name, msg.VoteOptions[winner])
+			bca.SetLootRule(msg.VoteOptions[winner])
 			confirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", winner)
 			bca.BroadcastSynchronousMessage(confirmMsg)
 			bca.SignalMessagingComplete()
 
 		case "penalty":
+			spent := bca.spendEnergyForVote(msg.VoteType, EnergyCostDictatorChoice)
+			if !spent {
+				fmt.Printf("Dictator %s: deciding penalty without energy cost (auto opt-in)\n", bca.Name)
+			}
 			winner := bca.DecideDictatorWinner("penalty", msg.VoteOptions)
 			fmt.Printf("Dictator %s: Deciding penalty: %s\n", bca.Name, msg.VoteOptions[winner])
 			confirmMsg := bca.GetReplyVoteMessage("penalty_confirm", winner)
@@ -273,16 +380,23 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 		switch msg.VoteType {
 		case "voting_rules":
 			// Tally votes for each option
-			bca.TeamLeaderVoteRuleTally[msg.VoteOption]++
+			if !msg.OptedOut && msg.VoteOption >= 0 {
+				bca.TeamLeaderVoteRuleTally[msg.VoteOption]++
+			}
 			bca.TeamLeaderVoteReplies[0]++
+			expected := bca.voteRepliesExpected()
 
 			// If all votes received, vote and announce result
-			if bca.TeamLeaderVoteReplies[0] >= 3 {
+			if bca.TeamLeaderVoteReplies[0] >= expected {
 
 				// self vote
-				selfVote := bca.DecideRulesMajority(msg.VoteType, bca.TeamLeaderVoteRuleOptions[:])
-				bca.TeamLeaderVoteRuleTally[selfVote]++
-				fmt.Printf("Controller Leader %s: Voting on rules, selected option %d\n", bca.Name, selfVote)
+				if bca.spendEnergyForVote(msg.VoteType, EnergyCostSimpleVote) {
+					selfVote := bca.DecideRulesMajority(msg.VoteType, bca.TeamLeaderVoteRuleOptions[:])
+					bca.TeamLeaderVoteRuleTally[selfVote]++
+					fmt.Printf("Controller Leader %s: Voting on rules, selected option %d\n", bca.Name, selfVote)
+				} else {
+					fmt.Printf("Controller Leader %s: Skipping own vote for %s to conserve energy\n", bca.Name, msg.VoteType)
+				}
 
 				fmt.Printf("Controller Leader %s: All votes received for voting rules. Tally: %v\n", bca.Name, bca.TeamLeaderVoteRuleTally)
 
@@ -302,24 +416,31 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 			}
 		case "loot_distribution":
 			// Tally votes for each option
-			bca.TeamLeaderLootTally[msg.VoteOption]++
+			if !msg.OptedOut && msg.VoteOption >= 0 {
+				bca.TeamLeaderLootTally[msg.VoteOption]++
+			}
 			bca.TeamLeaderVoteReplies[1]++
+			expected := bca.voteRepliesExpected()
 
 			// If all votes received, vote and announce result
-			if bca.TeamLeaderVoteReplies[1] >= 3 {
+			if bca.TeamLeaderVoteReplies[1] >= expected {
 
 				// self vote
-				selfVote := bca.DecideRulesMajority(msg.VoteType, bca.TeamLeaderLootOptions[:])
-				bca.TeamLeaderLootTally[selfVote]++
-				fmt.Printf("Controller Leader %s: Voting on loot distribution, selected option %d\n", bca.Name, selfVote)
+				if bca.spendEnergyForVote(msg.VoteType, EnergyCostSimpleVote) {
+					selfVote := bca.DecideRulesMajority(msg.VoteType, bca.TeamLeaderLootOptions[:])
+					bca.TeamLeaderLootTally[selfVote]++
+					fmt.Printf("Controller Leader %s: Voting on loot distribution, selected option %d\n", bca.Name, selfVote)
+				} else {
+					fmt.Printf("Controller Leader %s: Skipping own vote for loot distribution to conserve energy\n", bca.Name)
+				}
 
 				fmt.Printf("Controller Leader %s: All votes received for loot distribution. Tally: %v\n", bca.Name, bca.TeamLeaderLootTally)
 
 				// Determine winning option
 				winner := bca.DecideMajority(msg.VoteType, bca.TeamLeaderLootTally[:])
 
+				bca.SetLootRule(bca.TeamLeaderLootOptions[winner])
 				fmt.Printf("Controller Leader %s: Loot distribution decided: %s\n", bca.Name, bca.TeamLeaderLootOptions[winner])
-				bca.LootChosenRule = bca.TeamLeaderLootOptions[winner]
 				// Broadcast result to all controllers
 				bca.TeamLeaderVoteReplies[1] = 0 // reset for acknowledgements
 				confirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", winner)
@@ -328,16 +449,23 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 			}
 		case "penalty":
 			// Tally votes for each option
-			bca.TeamLeaderPenaltyTally[msg.VoteOption]++
+			if !msg.OptedOut && msg.VoteOption >= 0 {
+				bca.TeamLeaderPenaltyTally[msg.VoteOption]++
+			}
 			bca.TeamLeaderVoteReplies[2]++
+			expected := bca.voteRepliesExpected()
 
 			// If all votes received, vote and announce result
-			if bca.TeamLeaderVoteReplies[2] >= 3 {
+			if bca.TeamLeaderVoteReplies[2] >= expected {
 
 				// self vote
-				selfVote := bca.DecideRulesMajority(msg.VoteType, bca.TeamLeaderPenaltyOptions[:])
-				bca.TeamLeaderPenaltyTally[selfVote]++
-				fmt.Printf("Controller Leader %s: Voting on penalty, selected option %d\n", bca.Name, selfVote)
+				if bca.spendEnergyForVote(msg.VoteType, EnergyCostSimpleVote) {
+					selfVote := bca.DecideRulesMajority(msg.VoteType, bca.TeamLeaderPenaltyOptions[:])
+					bca.TeamLeaderPenaltyTally[selfVote]++
+					fmt.Printf("Controller Leader %s: Voting on penalty, selected option %d\n", bca.Name, selfVote)
+				} else {
+					fmt.Printf("Controller Leader %s: Skipping own vote for penalty to conserve energy\n", bca.Name)
+				}
 
 				fmt.Printf("Controller Leader %s: All votes received for penalty. Tally: %v\n", bca.Name, bca.TeamLeaderPenaltyTally)
 
@@ -367,7 +495,7 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 			bca.SignalMessagingComplete()
 		case "loot_distribution_confirm":
 			fmt.Printf("Controller %s: Received confirmed loot distribution: %s\n", bca.Name, bca.TeamLeaderLootOptions[msg.VoteOption])
-			bca.LootChosenRule = bca.TeamLeaderLootOptions[msg.VoteOption]
+			bca.SetLootRule(bca.TeamLeaderLootOptions[msg.VoteOption])
 			// acknowledge to leader
 			ackMsg := bca.GetAcknowledgeMessage("loot_distribution_acknowledged")
 			bca.SendSynchronousMessage(ackMsg, msg.GetSender())
@@ -394,17 +522,17 @@ func (bca *BaseGameAgent) HandleAcknowledgeMessage(msg *AcknowledgeMessage) {
 		switch msg.Type {
 		case "voting_rules_acknowledged":
 			bca.TeamLeaderVoteReplies[0]++
-			if bca.TeamLeaderVoteReplies[0] >= 3 {
+			if bca.TeamLeaderVoteReplies[0] >= bca.voteRepliesExpected() {
 				fmt.Printf("Controller Leader %s: All controllers have acknowledged voting rules.\n", bca.Name)
 			}
 		case "loot_distribution_acknowledged":
 			bca.TeamLeaderVoteReplies[1]++
-			if bca.TeamLeaderVoteReplies[1] >= 3 {
+			if bca.TeamLeaderVoteReplies[1] >= bca.voteRepliesExpected() {
 				fmt.Printf("Controller Leader %s: All controllers have acknowledged loot distribution.\n", bca.Name)
 			}
 		case "penalty_acknowledged":
 			bca.TeamLeaderVoteReplies[2]++
-			if bca.TeamLeaderVoteReplies[2] >= 3 {
+			if bca.TeamLeaderVoteReplies[2] >= bca.voteRepliesExpected() {
 				fmt.Printf("Controller Leader %s: All controllers have acknowledged penalty.\n", bca.Name)
 			}
 		}
@@ -413,7 +541,7 @@ func (bca *BaseGameAgent) HandleAcknowledgeMessage(msg *AcknowledgeMessage) {
 
 func (bca *BaseGameAgent) HandleCustomMessage(msg *CustomMessage) {
 	// Handle dictator_elected message (all controllers)
-	if len(msg.Payload) > 17 && msg.Payload[:17] == "dictator_elected:" {
+	if strings.HasPrefix(msg.Payload, "dictator_elected:") {
 		if bca.Role == ControllerRole || bca.Role == ControllerLeaderRole {
 			electedName := msg.Payload[17:]
 			bca.ElectedDictator = electedName
@@ -429,7 +557,7 @@ func (bca *BaseGameAgent) HandleCustomMessage(msg *CustomMessage) {
 				// Dictator decides loot distribution unilaterally
 				lootWinner := bca.DecideDictatorWinner("loot_distribution", bca.TeamLeaderLootOptions[:])
 				fmt.Printf("Dictator %s: Deciding loot distribution: %s\n", bca.Name, bca.TeamLeaderLootOptions[lootWinner])
-
+				bca.SetLootRule(bca.TeamLeaderLootOptions[lootWinner])
 				lootConfirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", lootWinner)
 				bca.BroadcastSynchronousMessage(lootConfirmMsg)
 
@@ -443,263 +571,125 @@ func (bca *BaseGameAgent) HandleCustomMessage(msg *CustomMessage) {
 		}
 		return
 	}
-	// Parse Borda ranking messages (controller_leader only)
-	if bca.Role == ControllerLeaderRole && len(msg.Payload) > 0 {
-		// Parse payload format: "vote_type:[ranking]"
-		// Example: "voting_rules_borda:[0 1 2]"
-		if len(msg.Payload) > 20 && msg.Payload[:19] == "voting_rules_borda:" {
-			// Extract ranking from payload
-			rankingStr := msg.Payload[19:]
-			var ranking []int
-			var r0, r1, r2 int
-			_, err := fmt.Sscanf(rankingStr, "[%d %d %d]", &r0, &r1, &r2)
 
-			if err == nil {
-				ranking = []int{r0, r1, r2}
+	if bca.Role != ControllerLeaderRole || len(msg.Payload) == 0 {
+		return
+	}
 
-				// Process Borda ranking for voting rules
-				for i, optionIdx := range ranking {
-					if optionIdx < 3 {
-						points := 3 - i
-						bca.TeamLeaderVoteRuleBordaScores[optionIdx] += points
-					}
+	if strings.HasPrefix(msg.Payload, "optout:") {
+		voteType := strings.TrimPrefix(msg.Payload, "optout:")
+		switch voteType {
+		case "voting_rules_borda":
+			bca.TeamLeaderVoteRuleBordaReplies++
+			fmt.Printf("Controller Leader %s: Opt-out received for %s (%d/%d)\n", bca.Name, voteType, bca.TeamLeaderVoteRuleBordaReplies, bca.voteRepliesExpected())
+			bca.finalizeVotingRulesBorda()
+		case "dictator_election_borda":
+			bca.TeamLeaderDictatorBordaReplies++
+			fmt.Printf("Controller Leader %s: Opt-out received for %s (%d/%d)\n", bca.Name, voteType, bca.TeamLeaderDictatorBordaReplies, bca.voteRepliesExpected())
+			bca.finalizeDictatorElectionBorda()
+		case "loot_distribution_borda":
+			bca.TeamLeaderLootBordaReplies++
+			fmt.Printf("Controller Leader %s: Opt-out received for %s (%d/%d)\n", bca.Name, voteType, bca.TeamLeaderLootBordaReplies, bca.voteRepliesExpected())
+			bca.finalizeLootDistributionBorda()
+		case "penalty_borda":
+			bca.TeamLeaderPenaltyBordaReplies++
+			fmt.Printf("Controller Leader %s: Opt-out received for %s (%d/%d)\n", bca.Name, voteType, bca.TeamLeaderPenaltyBordaReplies, bca.voteRepliesExpected())
+			bca.finalizePenaltyBorda()
+		}
+		return
+	}
+
+	switch {
+	case strings.HasPrefix(msg.Payload, "voting_rules_borda:"):
+		rankingStr := strings.TrimPrefix(msg.Payload, "voting_rules_borda:")
+		rankingStr = strings.TrimPrefix(rankingStr, "[")
+		var r0, r1, r2 int
+		if _, err := fmt.Sscanf(rankingStr, "%d %d %d]", &r0, &r1, &r2); err == nil {
+			ranking := []int{r0, r1, r2}
+
+			// Process Borda ranking for voting rules
+			for i, optionIdx := range ranking {
+				if optionIdx < 3 {
+					points := 3 - i
+					bca.TeamLeaderVoteRuleBordaScores[optionIdx] += points
 				}
-				bca.TeamLeaderVoteRuleBordaReplies++
-
-				fmt.Printf("Controller Leader %s: Received ranking %v, replies: %d/3\n", bca.Name, ranking, bca.TeamLeaderVoteRuleBordaReplies)
-
-				if bca.TeamLeaderVoteRuleBordaReplies >= 3 {
-					// Add leader's own ranking
-					leaderRanking := bca.DecideRulesRanked("voting_rules", bca.TeamLeaderVoteRuleOptions[:])
-					fmt.Printf("Controller Leader %s: Own ranking: %v\n", bca.Name, leaderRanking)
-					for i, optionIdx := range leaderRanking {
-						points := 3 - i
-						bca.TeamLeaderVoteRuleBordaScores[optionIdx] += points
-					}
-
-					fmt.Printf("Controller Leader %s: Borda scores for voting rules: %v\n", bca.Name, bca.TeamLeaderVoteRuleBordaScores)
-
-					// Determine winner using Borda count
-					winner := bca.DecideBordaWinner("voting_rules", bca.TeamLeaderVoteRuleBordaScores)
-					bca.VotingRules = bca.TeamLeaderVoteRuleOptions[winner]
-
-					fmt.Printf("Controller Leader %s: Voting rules decided via Borda: %s\n", bca.Name, bca.VotingRules)
-
-					// If dictatorship wins, start dictator election
-					if bca.VotingRules == "dictatorship" {
-						fmt.Printf("Controller Leader %s: Dictatorship selected! Starting dictator election...\n", bca.Name)
-
-						// Reset dictator election state
-						bca.TeamLeaderDictatorBordaScores = make(map[string]int)
-						bca.TeamLeaderDictatorBordaReplies = 0
-
-						// Request Borda rankings for dictator election from all 4 controllers
-						dictatorElectionMsg := bca.GetRequestBordaRankingMessage("dictator_election_borda", bca.ChairResults)
-						bca.BroadcastSynchronousMessage(dictatorElectionMsg)
-						// Don't signal complete yet - wait for rankings, then for loot/penalty votes
-					} else {
-						// Broadcast voting rules result first
-						confirmMsg := bca.GetReplyVoteMessage("voting_rules_confirm", winner)
-						bca.BroadcastSynchronousMessage(confirmMsg)
-
-						// Then start loot distribution and penalty votes
-						fmt.Printf("Controller Leader %s: Starting loot distribution vote...\n", bca.Name)
-						lootReqMsg := bca.GetRequestVoteMessage("loot_distribution", bca.TeamLeaderLootOptions[:])
-						bca.BroadcastSynchronousMessage(lootReqMsg)
-
-						fmt.Printf("Controller Leader %s: Starting penalty vote...\n", bca.Name)
-						penaltyReqMsg := bca.GetRequestVoteMessage("penalty", bca.TeamLeaderPenaltyOptions[:])
-						bca.BroadcastSynchronousMessage(penaltyReqMsg)
-						// Don't signal complete - wait for vote replies
-					}
-				}
-			} else {
-				fmt.Printf("Controller Leader %s: Error parsing ranking: %v\n", bca.Name, err)
 			}
-		} else if len(msg.Payload) > 25 && msg.Payload[:25] == "dictator_election_borda:[" {
-			// Extract ranking from payload for dictator election
-			rankingStr := msg.Payload[25:]
-			var r0, r1, r2, r3 int
-			_, err := fmt.Sscanf(rankingStr, "%d %d %d %d]", &r0, &r1, &r2, &r3)
+			bca.TeamLeaderVoteRuleBordaReplies++
 
-			if err == nil {
-				ranking := []int{r0, r1, r2, r3}
+			fmt.Printf("Controller Leader %s: Received ranking %v, replies: %d/%d\n", bca.Name, ranking, bca.TeamLeaderVoteRuleBordaReplies, bca.voteRepliesExpected())
+			bca.finalizeVotingRulesBorda()
+		} else {
+			fmt.Printf("Controller Leader %s: Error parsing ranking: %v\n", bca.Name, err)
+		}
+	case strings.HasPrefix(msg.Payload, "dictator_election_borda:["):
+		// Extract ranking from payload for dictator election
+		rankingStr := strings.TrimPrefix(msg.Payload, "dictator_election_borda:")
+		rankingStr = strings.TrimPrefix(rankingStr, "[")
+		var r0, r1, r2, r3 int
+		if _, err := fmt.Sscanf(rankingStr, "%d %d %d %d]", &r0, &r1, &r2, &r3); err == nil {
+			ranking := []int{r0, r1, r2, r3}
 
-				// ranking[i] is the position where agent i is ranked
-				// Lower position = higher preference, so points = 3 - ranking[i]
-				for agentIdx, position := range ranking {
-					if agentIdx < len(bca.ChairResults) {
-						controllerName := bca.ChairResults[agentIdx]
-						points := 3 - position
-						bca.TeamLeaderDictatorBordaScores[controllerName] += points
-					} else {
-						fmt.Printf("Controller Leader %s: ERROR - agentIdx %d >= len(ChairResults) %d\n", bca.Name, agentIdx, len(bca.ChairResults))
-					}
+			// ranking[i] is the position where agent i is ranked
+			// Lower position = higher preference, so points = 3 - ranking[i]
+			for agentIdx, position := range ranking {
+				if agentIdx < len(bca.ChairResults) {
+					controllerName := bca.ChairResults[agentIdx]
+					points := 3 - position
+					bca.TeamLeaderDictatorBordaScores[controllerName] += points
+				} else {
+					fmt.Printf("Controller Leader %s: ERROR - agentIdx %d >= len(ChairResults) %d\n", bca.Name, agentIdx, len(bca.ChairResults))
 				}
-				bca.TeamLeaderDictatorBordaReplies++
-
-				fmt.Printf("Controller Leader %s: Received dictator ranking %v, replies: %d/3\n", bca.Name, ranking, bca.TeamLeaderDictatorBordaReplies)
-
-				if bca.TeamLeaderDictatorBordaReplies >= 3 {
-					// Add leader's own ranking
-					leaderRanking := bca.RankDictatorCandidates(bca.ChairResults)
-					fmt.Printf("Controller Leader %s: Own dictator ranking: %v\n", bca.Name, leaderRanking)
-					for agentIdx, position := range leaderRanking {
-						if agentIdx < len(bca.ChairResults) {
-							controllerName := bca.ChairResults[agentIdx]
-							points := 3 - position
-							bca.TeamLeaderDictatorBordaScores[controllerName] += points
-						}
-					}
-
-					fmt.Printf("Controller Leader %s: Dictator Borda scores: %v\n", bca.Name, bca.TeamLeaderDictatorBordaScores)
-
-					// Find the dictator with highest score
-					maxScore := -1
-					for name, score := range bca.TeamLeaderDictatorBordaScores {
-						if score > maxScore {
-							maxScore = score
-							bca.ElectedDictator = name
-						}
-					}
-
-					// Detect tie in dictator election
-					tieCount := 0
-					for _, score := range bca.TeamLeaderDictatorBordaScores {
-						if score == maxScore {
-							tieCount++
-						}
-					}
-					if tieCount > 1 {
-						// Tie detected - call tie decision function
-						tiedCandidates := []string{}
-						for name, score := range bca.TeamLeaderDictatorBordaScores {
-							if score == maxScore {
-								tiedCandidates = append(tiedCandidates, name)
-							}
-						}
-						bca.ElectedDictator = bca.ResolveDictatorTie(tiedCandidates)
-						fmt.Printf("Controller Leader %s: Tie detected in dictator election among %v. Resolved dictator: %s\n", bca.Name, tiedCandidates, bca.ElectedDictator)
-					} else {
-						fmt.Printf("Controller Leader %s: Elected dictator: %s\n", bca.Name, bca.ElectedDictator)
-					}
-
-					// Announce elected dictator to all controllers
-					dictatorMsg := bca.GetCustomMessage(fmt.Sprintf("dictator_elected:%s", bca.ElectedDictator))
-					bca.BroadcastSynchronousMessage(dictatorMsg)
-
-					// If leader is the dictator, make decisions immediately
-					if bca.ElectedDictator == bca.Name {
-						bca.SetRole(DictatorRole)
-						bca.ChairExpectedActionProposals = 1
-						fmt.Printf("dictator %s: I am now the Dictator!\n", bca.Name)
-
-						// Dictator decides loot distribution unilaterally
-						lootWinner := bca.DecideDictatorWinner("loot_distribution", bca.TeamLeaderLootOptions[:])
-						fmt.Printf("Dictator %s: Deciding loot distribution: %s\n", bca.Name, bca.TeamLeaderLootOptions[lootWinner])
-						lootConfirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", lootWinner)
-						bca.BroadcastSynchronousMessage(lootConfirmMsg)
-						bca.LootChosenRule = bca.TeamLeaderLootOptions[lootWinner]
-						// Dictator decides penalty unilaterally
-						penaltyWinner := bca.DecideDictatorWinner("penalty", bca.TeamLeaderPenaltyOptions[:])
-						fmt.Printf("Dictator %s: Deciding penalty: %s\n", bca.Name, bca.TeamLeaderPenaltyOptions[penaltyWinner])
-						penaltyConfirmMsg := bca.GetReplyVoteMessage("penalty_confirm", penaltyWinner)
-						bca.BroadcastSynchronousMessage(penaltyConfirmMsg)
-					}
-
-					bca.SignalMessagingComplete()
-				}
-			} else {
-				fmt.Printf("Controller Leader %s: Error parsing dictator ranking: %v\n", bca.Name, err)
 			}
-		} else if len(msg.Payload) > 25 && msg.Payload[:25] == "loot_distribution_borda:[" {
-			// Handle Borda rankings for loot distribution (ranked choice voting)
-			rankingStr := msg.Payload[25:]
-			var r0, r1, r2 int
-			_, err := fmt.Sscanf(rankingStr, "%d %d %d]", &r0, &r1, &r2)
+			bca.TeamLeaderDictatorBordaReplies++
 
-			if err == nil {
-				ranking := []int{r0, r1, r2}
+			fmt.Printf("Controller Leader %s: Received dictator ranking %v, replies: %d/%d\n", bca.Name, ranking, bca.TeamLeaderDictatorBordaReplies, bca.voteRepliesExpected())
+			bca.finalizeDictatorElectionBorda()
+		} else {
+			fmt.Printf("Controller Leader %s: Error parsing dictator ranking: %v\n", bca.Name, err)
+		}
+	case strings.HasPrefix(msg.Payload, "loot_distribution_borda:["):
+		// Handle Borda rankings for loot distribution (ranked choice voting)
+		rankingStr := strings.TrimPrefix(msg.Payload, "loot_distribution_borda:")
+		rankingStr = strings.TrimPrefix(rankingStr, "[")
+		var r0, r1, r2 int
+		if _, err := fmt.Sscanf(rankingStr, "%d %d %d]", &r0, &r1, &r2); err == nil {
+			ranking := []int{r0, r1, r2}
 
-				// Process Borda ranking for loot distribution
-				for i, optionIdx := range ranking {
-					if optionIdx < 3 {
-						points := 3 - i
-						bca.TeamLeaderLootBordaScores[optionIdx] += points
-					}
+			// Process Borda ranking for loot distribution
+			for i, optionIdx := range ranking {
+				if optionIdx < 3 {
+					points := 3 - i
+					bca.TeamLeaderLootBordaScores[optionIdx] += points
 				}
-				bca.TeamLeaderLootBordaReplies++
-
-				fmt.Printf("Controller Leader %s: Received loot ranking %v, replies: %d/3\n", bca.Name, ranking, bca.TeamLeaderLootBordaReplies)
-
-				if bca.TeamLeaderLootBordaReplies >= 3 {
-					// Add leader's own ranking
-					leaderRanking := bca.DecideRulesRanked("loot_distribution", bca.TeamLeaderLootOptions[:])
-					fmt.Printf("Controller Leader %s: Own loot ranking: %v\n", bca.Name, leaderRanking)
-					for i, optionIdx := range leaderRanking {
-						points := 3 - i
-						bca.TeamLeaderLootBordaScores[optionIdx] += points
-					}
-
-					fmt.Printf("Controller Leader %s: Loot distribution Borda scores: %v\n", bca.Name, bca.TeamLeaderLootBordaScores)
-
-					// Determine winner using Borda count
-					winner := bca.DecideBordaWinner("loot_distribution", bca.TeamLeaderLootBordaScores)
-
-					fmt.Printf("Controller Leader %s: Loot distribution decided: %s\n", bca.Name, bca.TeamLeaderLootOptions[winner])
-
-					// Broadcast result to all controllers
-					confirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", winner)
-					bca.BroadcastSynchronousMessage(confirmMsg)
-					// Don't signal complete - wait for penalty vote
-				}
-			} else {
-				fmt.Printf("Controller Leader %s: Error parsing loot ranking: %v\n", bca.Name, err)
 			}
-		} else if len(msg.Payload) > 14 && msg.Payload[:14] == "penalty_borda:" {
-			// Handle Borda rankings for penalty (ranked choice voting)
-			rankingStr := msg.Payload[14:]
-			var r0, r1, r2 int
-			_, err := fmt.Sscanf(rankingStr, "[%d %d %d]", &r0, &r1, &r2)
+			bca.TeamLeaderLootBordaReplies++
 
-			if err == nil {
-				ranking := []int{r0, r1, r2}
+			fmt.Printf("Controller Leader %s: Received loot ranking %v, replies: %d/%d\n", bca.Name, ranking, bca.TeamLeaderLootBordaReplies, bca.voteRepliesExpected())
+			bca.finalizeLootDistributionBorda()
+		} else {
+			fmt.Printf("Controller Leader %s: Error parsing loot ranking: %v\n", bca.Name, err)
+		}
+	case strings.HasPrefix(msg.Payload, "penalty_borda:"):
+		// Handle Borda rankings for penalty (ranked choice voting)
+		rankingStr := strings.TrimPrefix(msg.Payload, "penalty_borda:")
+		rankingStr = strings.TrimPrefix(rankingStr, "[")
+		var r0, r1, r2 int
+		if _, err := fmt.Sscanf(rankingStr, "%d %d %d]", &r0, &r1, &r2); err == nil {
+			ranking := []int{r0, r1, r2}
 
-				// Process Borda ranking for penalty
-				for i, optionIdx := range ranking {
-					if optionIdx < 3 {
-						points := 3 - i
-						bca.TeamLeaderPenaltyBordaScores[optionIdx] += points
-					}
+			// Process Borda ranking for penalty
+			for i, optionIdx := range ranking {
+				if optionIdx < 3 {
+					points := 3 - i
+					bca.TeamLeaderPenaltyBordaScores[optionIdx] += points
 				}
-				bca.TeamLeaderPenaltyBordaReplies++
-
-				fmt.Printf("Controller Leader %s: Received penalty ranking %v, replies: %d/3\n", bca.Name, ranking, bca.TeamLeaderPenaltyBordaReplies)
-
-				if bca.TeamLeaderPenaltyBordaReplies >= 3 {
-					// Add leader's own ranking
-					leaderRanking := bca.DecideRulesRanked("penalty", bca.TeamLeaderPenaltyOptions[:])
-					fmt.Printf("Controller Leader %s: Own penalty ranking: %v\n", bca.Name, leaderRanking)
-					for i, optionIdx := range leaderRanking {
-						points := 3 - i
-						bca.TeamLeaderPenaltyBordaScores[optionIdx] += points
-					}
-
-					fmt.Printf("Controller Leader %s: Penalty Borda scores: %v\n", bca.Name, bca.TeamLeaderPenaltyBordaScores)
-
-					// Determine winner using Borda count
-					winner := bca.DecideBordaWinner("penalty", bca.TeamLeaderPenaltyBordaScores)
-
-					fmt.Printf("Controller Leader %s: Penalty decided: %s\n", bca.Name, bca.TeamLeaderPenaltyOptions[winner])
-
-					// Broadcast result to all controllers
-					confirmMsg := bca.GetReplyVoteMessage("penalty_confirm", winner)
-					bca.BroadcastSynchronousMessage(confirmMsg)
-					bca.SignalMessagingComplete()
-				}
-			} else {
-				fmt.Printf("Controller Leader %s: Error parsing penalty ranking: %v\n", bca.Name, err)
 			}
+			bca.TeamLeaderPenaltyBordaReplies++
+
+			fmt.Printf("Controller Leader %s: Received penalty ranking %v, replies: %d/%d\n", bca.Name, ranking, bca.TeamLeaderPenaltyBordaReplies, bca.voteRepliesExpected())
+			bca.finalizePenaltyBorda()
+		} else {
+			fmt.Printf("Controller Leader %s: Error parsing penalty ranking: %v\n", bca.Name, err)
 		}
 	}
 }
@@ -754,6 +744,9 @@ func (bca *BaseGameAgent) StartPhase2() {
 		bca.TeamLeaderVoteRuleBordaReplies = 0
 		voteRulesReqMsg := bca.GetRequestBordaRankingMessage("voting_rules_borda", bca.TeamLeaderVoteRuleOptions[:])
 		bca.BroadcastSynchronousMessage(voteRulesReqMsg)
+		if bca.voteRepliesExpected() == 0 {
+			bca.finalizeVotingRulesBorda()
+		}
 
 		// Note: Loot distribution and penalty votes will be initiated after voting rules are decided
 		// If dictatorship wins, the dictator will decide
@@ -940,4 +933,179 @@ func (bca *BaseGameAgent) ResolveDictatorTie(tiedCandidates []string) string {
 	// Default: random choice among tied candidates
 	choice := tiedCandidates[rand.Intn(len(tiedCandidates))]
 	return choice
+}
+
+// === Borda finalisers ===
+func (bca *BaseGameAgent) finalizeVotingRulesBorda() {
+	expected := bca.voteRepliesExpected()
+	if bca.TeamLeaderVoteRuleBordaReplies < expected {
+		return
+	}
+
+	if bca.spendEnergyForVote("voting_rules_borda", EnergyCostBordaVote) {
+		leaderRanking := bca.DecideRulesRanked("voting_rules", bca.TeamLeaderVoteRuleOptions[:])
+		fmt.Printf("Controller Leader %s: Own ranking: %v\n", bca.Name, leaderRanking)
+		for i, optionIdx := range leaderRanking {
+			points := 3 - i
+			bca.TeamLeaderVoteRuleBordaScores[optionIdx] += points
+		}
+	} else {
+		fmt.Printf("Controller Leader %s: Skipping own Borda ranking for voting rules to conserve energy\n", bca.Name)
+	}
+
+	fmt.Printf("Controller Leader %s: Borda scores for voting rules: %v\n", bca.Name, bca.TeamLeaderVoteRuleBordaScores)
+
+	winner := bca.DecideBordaWinner("voting_rules", bca.TeamLeaderVoteRuleBordaScores)
+	bca.VotingRules = bca.TeamLeaderVoteRuleOptions[winner]
+
+	fmt.Printf("Controller Leader %s: Voting rules decided via Borda: %s\n", bca.Name, bca.VotingRules)
+
+	if bca.VotingRules == "dictatorship" {
+		fmt.Printf("Controller Leader %s: Dictatorship selected! Starting dictator election...\n", bca.Name)
+
+		bca.TeamLeaderDictatorBordaScores = make(map[string]int)
+		bca.TeamLeaderDictatorBordaReplies = 0
+
+		dictatorElectionMsg := bca.GetRequestBordaRankingMessage("dictator_election_borda", bca.ChairResults)
+		bca.BroadcastSynchronousMessage(dictatorElectionMsg)
+	} else {
+		confirmMsg := bca.GetReplyVoteMessage("voting_rules_confirm", winner)
+		bca.BroadcastSynchronousMessage(confirmMsg)
+
+		fmt.Printf("Controller Leader %s: Starting loot distribution vote...\n", bca.Name)
+		lootReqMsg := bca.GetRequestVoteMessage("loot_distribution", bca.TeamLeaderLootOptions[:])
+		bca.BroadcastSynchronousMessage(lootReqMsg)
+
+		fmt.Printf("Controller Leader %s: Starting penalty vote...\n", bca.Name)
+		penaltyReqMsg := bca.GetRequestVoteMessage("penalty", bca.TeamLeaderPenaltyOptions[:])
+		bca.BroadcastSynchronousMessage(penaltyReqMsg)
+	}
+}
+
+func (bca *BaseGameAgent) finalizeDictatorElectionBorda() {
+	expected := bca.voteRepliesExpected()
+	if bca.TeamLeaderDictatorBordaReplies < expected {
+		return
+	}
+
+	if bca.spendEnergyForVote("dictator_election_borda", EnergyCostBordaVote) {
+		leaderRanking := bca.RankDictatorCandidates(bca.ChairResults)
+		fmt.Printf("Controller Leader %s: Own dictator ranking: %v\n", bca.Name, leaderRanking)
+		for agentIdx, position := range leaderRanking {
+			if agentIdx < len(bca.ChairResults) {
+				controllerName := bca.ChairResults[agentIdx]
+				points := 3 - position
+				bca.TeamLeaderDictatorBordaScores[controllerName] += points
+			}
+		}
+	} else {
+		fmt.Printf("Controller Leader %s: Skipping own dictator ranking to conserve energy\n", bca.Name)
+	}
+
+	fmt.Printf("Controller Leader %s: Dictator Borda scores: %v\n", bca.Name, bca.TeamLeaderDictatorBordaScores)
+
+	maxScore := -1
+	for name, score := range bca.TeamLeaderDictatorBordaScores {
+		if score > maxScore {
+			maxScore = score
+			bca.ElectedDictator = name
+		}
+	}
+
+	tieCount := 0
+	for _, score := range bca.TeamLeaderDictatorBordaScores {
+		if score == maxScore {
+			tieCount++
+		}
+	}
+	if tieCount > 1 {
+		tiedCandidates := []string{}
+		for name, score := range bca.TeamLeaderDictatorBordaScores {
+			if score == maxScore {
+				tiedCandidates = append(tiedCandidates, name)
+			}
+		}
+		bca.ElectedDictator = bca.ResolveDictatorTie(tiedCandidates)
+		fmt.Printf("Controller Leader %s: Tie detected in dictator election among %v. Resolved dictator: %s\n", bca.Name, tiedCandidates, bca.ElectedDictator)
+	} else {
+		fmt.Printf("Controller Leader %s: Elected dictator: %s\n", bca.Name, bca.ElectedDictator)
+	}
+
+	dictatorMsg := bca.GetCustomMessage(fmt.Sprintf("dictator_elected:%s", bca.ElectedDictator))
+	bca.BroadcastSynchronousMessage(dictatorMsg)
+
+	if bca.ElectedDictator == bca.Name {
+		bca.SetRole(DictatorRole)
+		bca.ChairExpectedActionProposals = 1
+		fmt.Printf("dictator %s: I am now the Dictator!\n", bca.Name)
+
+		lootWinner := bca.DecideDictatorWinner("loot_distribution", bca.TeamLeaderLootOptions[:])
+		fmt.Printf("Dictator %s: Deciding loot distribution: %s\n", bca.Name, bca.TeamLeaderLootOptions[lootWinner])
+		bca.SetLootRule(bca.TeamLeaderLootOptions[lootWinner])
+		lootConfirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", lootWinner)
+		bca.BroadcastSynchronousMessage(lootConfirmMsg)
+
+		penaltyWinner := bca.DecideDictatorWinner("penalty", bca.TeamLeaderPenaltyOptions[:])
+		fmt.Printf("Dictator %s: Deciding penalty: %s\n", bca.Name, bca.TeamLeaderPenaltyOptions[penaltyWinner])
+		penaltyConfirmMsg := bca.GetReplyVoteMessage("penalty_confirm", penaltyWinner)
+		bca.BroadcastSynchronousMessage(penaltyConfirmMsg)
+	}
+
+	bca.SignalMessagingComplete()
+}
+
+func (bca *BaseGameAgent) finalizeLootDistributionBorda() {
+	expected := bca.voteRepliesExpected()
+	if bca.TeamLeaderLootBordaReplies < expected {
+		return
+	}
+
+	if bca.spendEnergyForVote("loot_distribution_borda", EnergyCostBordaVote) {
+		leaderRanking := bca.DecideRulesRanked("loot_distribution", bca.TeamLeaderLootOptions[:])
+		fmt.Printf("Controller Leader %s: Own loot ranking: %v\n", bca.Name, leaderRanking)
+		for i, optionIdx := range leaderRanking {
+			points := 3 - i
+			bca.TeamLeaderLootBordaScores[optionIdx] += points
+		}
+	} else {
+		fmt.Printf("Controller Leader %s: Skipping own loot distribution ranking to conserve energy\n", bca.Name)
+	}
+
+	fmt.Printf("Controller Leader %s: Loot distribution Borda scores: %v\n", bca.Name, bca.TeamLeaderLootBordaScores)
+
+	winner := bca.DecideBordaWinner("loot_distribution", bca.TeamLeaderLootBordaScores)
+	bca.SetLootRule(bca.TeamLeaderLootOptions[winner])
+
+	fmt.Printf("Controller Leader %s: Loot distribution decided: %s\n", bca.Name, bca.TeamLeaderLootOptions[winner])
+
+	confirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", winner)
+	bca.BroadcastSynchronousMessage(confirmMsg)
+}
+
+func (bca *BaseGameAgent) finalizePenaltyBorda() {
+	expected := bca.voteRepliesExpected()
+	if bca.TeamLeaderPenaltyBordaReplies < expected {
+		return
+	}
+
+	if bca.spendEnergyForVote("penalty_borda", EnergyCostBordaVote) {
+		leaderRanking := bca.DecideRulesRanked("penalty", bca.TeamLeaderPenaltyOptions[:])
+		fmt.Printf("Controller Leader %s: Own penalty ranking: %v\n", bca.Name, leaderRanking)
+		for i, optionIdx := range leaderRanking {
+			points := 3 - i
+			bca.TeamLeaderPenaltyBordaScores[optionIdx] += points
+		}
+	} else {
+		fmt.Printf("Controller Leader %s: Skipping own penalty ranking to conserve energy\n", bca.Name)
+	}
+
+	fmt.Printf("Controller Leader %s: Penalty Borda scores: %v\n", bca.Name, bca.TeamLeaderPenaltyBordaScores)
+
+	winner := bca.DecideBordaWinner("penalty", bca.TeamLeaderPenaltyBordaScores)
+
+	fmt.Printf("Controller Leader %s: Penalty decided: %s\n", bca.Name, bca.TeamLeaderPenaltyOptions[winner])
+
+	confirmMsg := bca.GetReplyVoteMessage("penalty_confirm", winner)
+	bca.BroadcastSynchronousMessage(confirmMsg)
+	bca.SignalMessagingComplete()
 }

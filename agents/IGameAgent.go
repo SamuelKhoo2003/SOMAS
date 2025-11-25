@@ -15,6 +15,19 @@ type IGameAgent interface {
 	GetAssignedHero() hero.IHero
 	GetHeroType() hero.HeroType
 
+	// Economy
+	GetLootBalance() int
+	SetLootBalance(amount int)
+	AdjustLootBalance(delta int)
+	GetEnergyBalance() int
+	SetEnergyBalance(amount int)
+	SpendEnergy(cost int) bool
+	GetLootRule() string
+	SetLootRule(rule string)
+	SetExpectedActionProposals(expected int)
+	SetVisibleHeroEnergy(energies map[hero.HeroType]int)
+	GetVisibleHeroEnergy() map[hero.HeroType]int
+
 	// Action assignment
 	SetAssignedActions(actions []infra.Action)
 	GetAssignedActions() []infra.Action
@@ -69,10 +82,6 @@ type IGameAgent interface {
 	DecideMajority(voteType string, tally []int) int
 	PerformProposedAction() (RoundAction, bool) ///// new for phase 3 ////////
 
-	SetLoot(int)
-	GetLoot() int
-	AddLootToTotal(int)
-	GetDistributionMethod() string
 	// UserGameAgent overrides to customize behavior
 	// Phase 1 & 2
 	NominatePlayers(options []string) []string

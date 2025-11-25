@@ -18,11 +18,15 @@ type IHero interface {
 
 	DoMovement(movementDir infra.Direction)
 
+	// Energy management
 	HasExited() bool
 
 	SetExited(exited bool)
 
 	AddEnergy(int)
+	SpendEnergy(cost int) bool
+
+	SetEnergy(int)
 
 	GetEnergy() int
 

@@ -29,12 +29,13 @@ var RoleName = map[Role]string{
 }
 
 type BaseGameAgent struct {
-	// embed functionality of package
 	*agent.BaseAgent[IGameAgent]
 	hero          hero.IHero
 	WinningAction infra.Action
 	Name          string
 	Role          Role
+	Loot          int
+	HeroEnergies  map[hero.HeroType]int
 
 	// 2 assigned actions at start of Phase 3
 	AssignedActions []infra.Action
@@ -42,8 +43,8 @@ type BaseGameAgent struct {
 	ValidActions map[hero.HeroType][]infra.Action // map of heroes to actions indicating whether they're valid this turn
 
 	// For phase 1 and 2
-	VotingRules    string
-	LootChosenRule string
+	VotingRules string
+	LootRule    string
 
 	ChairCountMap         map[string]int
 	ChairCountVoteReplies int
@@ -54,7 +55,6 @@ type BaseGameAgent struct {
 	TeamLeaderVoteRuleOptions [3]string
 	TeamLeaderVoteRuleTally   [3]int
 	TeamLeaderVoteReplies     [4]int
-	TeamLeaderPhase2Ready     bool
 
 	TeamLeaderLootOptions [3]string
 	TeamLeaderLootTally   [3]int
@@ -88,27 +88,12 @@ type BaseGameAgent struct {
 
 	LastConfirmedAction      *RoundAction // Needed for Phase 3 confirm action
 	IsControllerOfLastAction bool
-	Loot                     int
 
 	// Memory and strategy
 	KnownExits []*infra.Tile // Known exit positions
 	KnownShops []*infra.Tile // Known shop positions (all shops)
 	TargetExit *infra.Tile   // Current target exit
 	TargetShop *infra.Tile   // Current target shop (if energy low)
-}
-
-func (bga *BaseGameAgent) SetLoot(loot int) {
-	bga.Loot = loot
-}
-func (bga *BaseGameAgent) AddLootToTotal(loot int) {
-	bga.Loot += loot
-}
-func (bga *BaseGameAgent) GetLoot() int {
-	return bga.Loot
-}
-
-func (bga *BaseGameAgent) GetDistributionMethod() string {
-	return bga.LootChosenRule
 }
 
 func (bga *BaseGameAgent) SetAssignedActions(actions []infra.Action) {
@@ -370,12 +355,83 @@ func (bga *BaseGameAgent) ResetStartRound() {
 	}
 }
 
+func (bga *BaseGameAgent) GetLootBalance() int {
+	return bga.Loot
+}
+
+func (bga *BaseGameAgent) SetLootBalance(amount int) {
+	if amount < 0 {
+		amount = 0
+	}
+	bga.Loot = amount
+}
+
+func (bga *BaseGameAgent) AdjustLootBalance(delta int) {
+	bga.Loot += delta
+	if bga.Loot < 0 {
+		bga.Loot = 0
+	}
+}
+
+func (bga *BaseGameAgent) GetEnergyBalance() int {
+	if bga.hero == nil {
+		return 0
+	}
+	return bga.hero.GetEnergy()
+}
+
+func (bga *BaseGameAgent) SetEnergyBalance(amount int) {
+	if bga.hero != nil {
+		bga.hero.SetEnergy(amount)
+	}
+}
+
+func (bga *BaseGameAgent) SpendEnergy(cost int) bool {
+	if bga.hero == nil {
+		return false
+	}
+	return bga.hero.SpendEnergy(cost)
+}
+
+func (bga *BaseGameAgent) GetLootRule() string {
+	return bga.LootRule
+}
+
+func (bga *BaseGameAgent) SetLootRule(rule string) {
+	bga.LootRule = rule
+}
+
+func (bga *BaseGameAgent) SetExpectedActionProposals(expected int) {
+	if expected < 0 {
+		expected = 0
+	}
+	bga.ChairExpectedActionProposals = expected
+}
+
+func (bga *BaseGameAgent) SetVisibleHeroEnergy(energies map[hero.HeroType]int) {
+	if energies == nil {
+		bga.HeroEnergies = nil
+		return
+	}
+	bga.HeroEnergies = make(map[hero.HeroType]int, len(energies))
+	for k, v := range energies {
+		bga.HeroEnergies[k] = v
+	}
+}
+
+func (bga *BaseGameAgent) GetVisibleHeroEnergy() map[hero.HeroType]int {
+	return bga.HeroEnergies
+}
+
 // constructor for BaseGameAgent
 func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name string, role Role) *BaseGameAgent {
 	return &BaseGameAgent{
 		BaseAgent:                 agent.CreateBaseAgent(funcs),
 		Name:                      name,
 		Role:                      role,
+		Loot:                      infra.DefaultInitialLoot,
+		LootRule:                  "",
+		HeroEnergies:              make(map[hero.HeroType]int),
 		AssignedActions:           []infra.Action{},
 		ValidActions:              make(map[hero.HeroType][]infra.Action),
 		ChairCountMap:             make(map[string]int),
@@ -386,7 +442,6 @@ func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name stri
 		TeamLeaderVoteRuleOptions: [3]string{"simple_majority", "ranked_choice", "dictatorship"},
 		TeamLeaderVoteRuleTally:   [3]int{0, 0, 0},
 		TeamLeaderVoteReplies:     [4]int{0, 0, 0, 0},
-		TeamLeaderPhase2Ready:     false,
 
 		TeamLeaderLootOptions:    [3]string{"evenly_split", "keep_own_loot", "proportional_to_contribution"},
 		TeamLeaderLootTally:      [3]int{0, 0, 0},
@@ -415,6 +470,13 @@ func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name stri
 
 // SERVER INVOKES THIS EVERY ROUND, PASSES GAME STATE IN HERE SO AGENTS CAN DECIDE
 func (bga *BaseGameAgent) StartRound() {
+	if bga.hero == nil || bga.hero.HasExited() {
+		// Do nothing if inactive; chair/dictator shouldn't block the server loop
+		if bga.Role == ControllerLeaderRole || bga.Role == DictatorRole {
+			bga.ChairPhase3Ready = true
+		}
+		return
+	}
 	// Debug: Print assigned actions
 	if bga.hero != nil && len(bga.AssignedActions) > 0 {
 		actionNames := make([]string, len(bga.AssignedActions))

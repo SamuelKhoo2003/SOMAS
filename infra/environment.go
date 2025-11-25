@@ -7,7 +7,7 @@ import (
 
 const (
 	NumAgents      = 4
-	StartingEnergy = 100
+	StartingEnergy = 0
 
 	RegionSize        = 4 // Region is a 4x4 Tile
 	MallSize          = 3 // Mall is a 3x3 Region
@@ -18,7 +18,7 @@ const (
 	DefaultShopLootMin   = 1
 	DefaultShopLootMax   = 3
 	DefaultTimeTileCount = 2  // Number of time tiles to place
-	DefaultTimerRounds   = 10 // Initial number of rounds before timer expires
+	DefaultTimerRounds   = 20 // Initial number of rounds before timer expires
 	TimeTileBonusMin     = 5  // Minimum number of rounds added when using a time tile
 	TimeTileBonusMax     = 10 // Maximum number of rounds added when using a time tile
 

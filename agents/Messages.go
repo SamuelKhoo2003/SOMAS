@@ -51,6 +51,7 @@ type ReplyVoteMessage struct {
 	message.BaseMessage
 	VoteType   string
 	VoteOption int
+	OptedOut   bool
 }
 
 // once decided, team leader sends to server
