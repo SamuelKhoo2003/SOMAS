@@ -10,6 +10,8 @@ type IGameAgent interface {
 	// embed functionality from package
 	agent.IAgent[IGameAgent]
 
+	SetSelf(self IGameAgent)
+
 	// Hero assignment
 	SetAssignedHero(newHero hero.IHero)
 	GetAssignedHero() hero.IHero
@@ -49,6 +51,7 @@ type IGameAgent interface {
 	HandleReplyConfirmedRoundActionMessage(msg *ReplyConfirmedRoundActionMessage)
 
 	ResetStartRound()
+	ResetKnowledge(exits, shops []*infra.Tile)
 	StartRound() /// To be invoked by GameServer every round (Movement turn) in phase 3
 	GetVotingRules() string
 	GetChairPhase3Ready() bool
@@ -76,6 +79,7 @@ type IGameAgent interface {
 	GetChairPhase1Ready() int
 	GetName() string
 	GetChairCountMap() map[string]int
+	GetChairResults() []string
 	SetRole(role Role)
 
 	// Helper functions

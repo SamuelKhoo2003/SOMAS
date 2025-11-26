@@ -21,8 +21,16 @@ func (uga *UserGameAgent) DoMessaging() {
 }
 
 // constructor for UserGameAgent
-func GetUserGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name string, role Role) *UserGameAgent {
-	return &UserGameAgent{
-		BaseGameAgent: GetBaseGameAgent(funcs, name, role),
+func GetAllGroupGameAgents(funcs agent.IExposedServerFunctions[IGameAgent]) []IGameAgent {
+	allAgents := []IGameAgent{
+		&UserGameAgent{
+			BaseGameAgent: GetBaseGameAgent(funcs, "DefaultAgent"),
+		},
 	}
+
+	for _, agents := range allAgents {
+		agents.SetSelf(agents)
+	}
+
+	return allAgents
 }

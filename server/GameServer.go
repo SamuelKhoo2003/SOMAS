@@ -11,6 +11,9 @@ import (
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/server"
 	"github.com/google/uuid"
 	"github.com/jfgavin/SOMAS-CW-2025/agents"
+	"github.com/jfgavin/SOMAS-CW-2025/agents/group1"
+	"github.com/jfgavin/SOMAS-CW-2025/agents/group2"
+	"github.com/jfgavin/SOMAS-CW-2025/agents/group3"
 	"github.com/jfgavin/SOMAS-CW-2025/hero"
 	"github.com/jfgavin/SOMAS-CW-2025/infra"
 )
@@ -20,6 +23,7 @@ type GameServer struct {
 	// ...and tell BaseServer we're using IGameAgent
 	*server.BaseServer[agents.IGameAgent]
 
+	playingAgents   map[uuid.UUID]agents.IGameAgent
 	env             *infra.Environment
 	startMall       *infra.Mall
 	conn            net.Conn
@@ -111,8 +115,7 @@ func (serv *GameServer) PrepareNewGame(iterationIdx, gameIdx int) {
 	serv.timerActive = true
 	fmt.Printf("Timer initialized: %d rounds remaining\n", serv.roundsRemaining)
 
-	// Assign heroes and actions at the start of Phase 3
-	serv.AssignHeroes()
+	// Assign actions at the start of Phase 3
 	serv.AssignActions()
 
 	// Restore carried-over energy from Phase 2 voting if available
@@ -140,7 +143,7 @@ func (serv *GameServer) AssignHeroes() {
 	fmt.Printf("----------------------\n")
 
 	// Shuffle hero assignments
-	allAgents := serv.GetAgentMap() // Get all agents (fixed throughout the game)
+	allAgents := serv.GetPlayingAgentsMap() // Get all agents (fixed throughout the game)
 	heroTypes := append([]hero.HeroType(nil), hero.HeroTypes...)
 	rand.Shuffle(len(heroTypes), func(i, j int) {
 		heroTypes[i], heroTypes[j] = heroTypes[j], heroTypes[i]
@@ -172,7 +175,7 @@ func (serv *GameServer) AssignActions() {
 	})
 
 	// Assign 2 actions per agent
-	allAgents := serv.GetAgentMap()
+	allAgents := serv.GetPlayingAgentsMap()
 	i := 0
 	for _, agent := range allAgents {
 		assignedActions := actions[i*2 : i*2+2]
@@ -194,7 +197,7 @@ func (serv *GameServer) AssignActions() {
 
 func (serv *GameServer) ActiveAgents() []agents.IGameAgent {
 	active := []agents.IGameAgent{}
-	for _, ag := range serv.GetAgentMap() {
+	for _, ag := range serv.GetPlayingAgentsMap() {
 		active = append(active, ag)
 	}
 	return active
@@ -240,7 +243,7 @@ func (serv *GameServer) UpdateAgentValidActions() {
 		}
 	}
 
-	for _, agent := range serv.GetAgentMap() {
+	for _, agent := range serv.GetPlayingAgentsMap() {
 		agent.SetValidActions(validActions)
 		agent.SetVisibleHeroEnergy(energyByHero)
 	}
@@ -318,7 +321,17 @@ func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 
 	// in loop, check for state of chairAgent, when count is done, print results
 	for {
+
 		if chairAgent.GetChairPhase1Ready() >= len(entryEligible) {
+			serv.setPlayingAgents(chairAgent.GetChairResults())
+			serv.AssignHeroes()
+
+			// Debug: check only agents playing remain
+			debugAgentNames := []string{}
+			for _, ag := range serv.GetPlayingAgentsMap() {
+				debugAgentNames = append(debugAgentNames, ag.GetName())
+			}
+			fmt.Printf("Server: Keeping only the agents playing: %v\n", debugAgentNames)
 			// all replies received
 			break
 		}
@@ -338,7 +351,7 @@ func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 	}
 
 	// start phase 2 for all agents
-	for _, ag := range entryEligible {
+	for _, ag := range serv.GetPlayingAgentsMap() {
 		ag.StartPhase2()
 	}
 
@@ -434,7 +447,7 @@ func (serv *GameServer) PrintGrid() {
 
 // RunAction coordinates the team decision phase and executes the agreed action immediately.
 func (serv *GameServer) RunAction() {
-	agentsMap := serv.GetAgentMap()
+	agentsMap := serv.GetPlayingAgentsMap()
 
 	fmt.Printf("=== STARTED ACTION TURN (ROUND) ===\n")
 
@@ -875,7 +888,7 @@ func (serv *GameServer) finalizeEconomy(gameWon bool, iterationIdx, gameIdx int)
 }
 
 func (serv *GameServer) burnAllEconomy() {
-	for _, ag := range serv.GetAgentMap() {
+	for _, ag := range serv.GetPlayingAgentsMap() {
 		ag.SetEnergyBalance(0)
 		if h := ag.GetAssignedHero(); h != nil {
 			h.ResetLoot()
@@ -886,7 +899,7 @@ func (serv *GameServer) burnAllEconomy() {
 }
 
 func (serv *GameServer) currentLootRule() string {
-	for _, ag := range serv.GetAgentMap() {
+	for _, ag := range serv.GetPlayingAgentsMap() {
 		if rule := ag.GetLootRule(); rule != "" {
 			return rule
 		}
@@ -962,7 +975,7 @@ func (serv *GameServer) distributeLoot() {
 		}
 	case "evenly_split":
 		receivers := []agents.IGameAgent{}
-		for _, ag := range serv.GetAgentMap() {
+		for _, ag := range serv.GetPlayingAgentsMap() {
 			receivers = append(receivers, ag)
 		}
 		if len(receivers) == 0 {
@@ -1015,7 +1028,7 @@ func (serv *GameServer) fundEnergyForPhase2() bool {
 		return true
 	}
 	insufficient := false
-	for _, ag := range serv.GetAgentMap() {
+	for _, ag := range serv.GetPlayingAgentsMap() {
 		loot := ag.GetLootBalance()
 		if loot < serv.entryCost {
 			fmt.Printf("Agent %s cannot afford entry cost %d; skipping funding.\n", ag.GetName(), serv.entryCost)
@@ -1150,6 +1163,8 @@ func (serv *GameServer) Start() {
 	serv.BaseServer.Start()
 
 	// add some more functionality for after the game
+	// ...and add some more functionality for after the game
+	serv.SaveAllAgents()
 	fmt.Println("Game Over!")
 	serv.CloseSocket()
 }
@@ -1159,7 +1174,7 @@ func (serv *GameServer) Start() {
 //	return makeGameServer(iterations, gamesPerIteration, true)
 //}
 
-func makeGameServer(iterations, gamesPerIteration int, connectSocket bool) *GameServer {
+func makeGameServer(iterations, gamesPerIteration int, connectSocket bool, entryCost int, initialLoot int, resetStorage bool) *GameServer {
 	// embed BaseServer: maxTimeout = 10ms, maxThreads = 100
 	serv := &GameServer{
 		BaseServer:        server.CreateBaseServer[agents.IGameAgent](iterations, gamesPerIteration, 10*time.Millisecond, 100), // treat BaseServer turns as games-per-iteration
@@ -1171,6 +1186,7 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool) *Game
 		energyToLootRate:  infra.EnergyToLootRate,
 		gamesPerIteration: gamesPerIteration,
 	}
+	serv.InitialiseEconomy(entryCost, initialLoot)
 
 	serv.startMall = serv.env.Layers[0]
 
@@ -1188,28 +1204,22 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool) *Game
 	copy(startTiles, serv.env.GetSpawnTiles())
 	// Shuffle to assign heroes randomly among the four center tiles
 	rand.Shuffle(len(startTiles), func(i, j int) { startTiles[i], startTiles[j] = startTiles[j], startTiles[i] })
-	names := [4]hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
+	heroNames := [4]hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
 
-	for i := 0; i < infra.NumAgents; i++ {
+	allAgents := group1.GetAllGroupGameAgents(serv)
+	allAgents = append(allAgents, group2.GetAllGroupGameAgents(serv)...)
+	allAgents = append(allAgents, group3.GetAllGroupGameAgents(serv)...)
+
+	// Each group returns at least 1 agent
+	// If an extra one is required, we take the default agent
+	if len(allAgents) < 4 {
+		allAgents = append(allAgents, agents.GetAllGroupGameAgents(serv)...)
+	}
+
+	for i := 0; i < len(allAgents); i++ {
 		tile := startTiles[i]
-		var ga agents.IGameAgent
-
-		// Initialise hero and agent
-		// Note: Hero (re)assignment every round is done in PrepareNewGame
-
-		// Initializing different agents for each group
-		switch i {
-		case 0:
-			ga = agents.GetGroup1Agent(serv, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
-		case 1:
-			ga = agents.GetGroup2Agent(serv, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
-		case 2:
-			ga = agents.GetGroup3Agent(serv, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
-		default:
-			ga = agents.GetUserGameAgent(serv, fmt.Sprintf("Agent_%d", i), agents.VoterRole)
-		}
-		var hero hero.IHero = hero.GetBaseHero(tile, names[i])
-		ga.SetAssignedHero(hero)
+		// Initialise agent
+		var ga agents.IGameAgent = allAgents[i]
 		ga.SetLootBalance(serv.initialLoot)
 		if uga, ok := ga.(*agents.UserGameAgent); ok {
 			// Agents know all exits and shops from the start (they can see the mall layout)
@@ -1220,10 +1230,15 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool) *Game
 				uga.AddKnownShop(shopTile)
 			}
 		}
-
 		serv.AddAgent(ga)
-		serv.heroes[names[i]] = hero
+
+		if i < len(heroNames) {
+			var hero hero.IHero = hero.GetBaseHero(tile, heroNames[i])
+			serv.heroes[heroNames[i]] = hero
+		}
 	}
+
+	serv.LoadAllAgents(resetStorage)
 
 	fmt.Println("===INITIAL GRID===:")
 	serv.PrintGrid()
@@ -1231,8 +1246,8 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool) *Game
 	return serv
 }
 
-func MakeGameServerWithSocket(iterations, gamesPerIteration int, connectSocket bool) *GameServer {
-	return makeGameServer(iterations, gamesPerIteration, connectSocket)
+func MakeGameServerWithSocket(iterations, gamesPerIteration int, connectSocket bool, entryCost int, initialLoot int, resetStorage bool) *GameServer {
+	return makeGameServer(iterations, gamesPerIteration, connectSocket, entryCost, initialLoot, resetStorage)
 }
 
 func (serv *GameServer) InitialiseEconomy(entryCost, initialLoot int) {
@@ -1241,12 +1256,11 @@ func (serv *GameServer) InitialiseEconomy(entryCost, initialLoot int) {
 	}
 	if initialLoot >= 0 {
 		serv.initialLoot = initialLoot
-		serv.ResetAllLoot(initialLoot)
 	}
 }
 
 func (serv *GameServer) GetGameAgentWithHero(heroType hero.HeroType) agents.IGameAgent {
-	for _, ga := range serv.GetAgentMap() {
+	for _, ga := range serv.GetPlayingAgentsMap() {
 		if ga.GetHeroType() == heroType {
 			return ga
 		}
@@ -1275,7 +1289,7 @@ func (serv *GameServer) ResetHeroesForNewGame() {
 		h.SetExited(false)
 	}
 
-	for _, agent := range serv.GetAgentMap() {
+	for _, agent := range serv.GetPlayingAgentsMap() {
 		if uga, ok := agent.(*agents.UserGameAgent); ok {
 			uga.ResetPerGameMemory()
 			uga.ResetKnowledge(serv.startMall.ExitTiles, serv.startMall.ShopTiles)
@@ -1291,4 +1305,22 @@ func (serv *GameServer) IsOccupied(tile *infra.Tile) bool {
 		}
 	}
 	return false
+}
+
+func (serv *GameServer) GetPlayingAgentsMap() map[uuid.UUID]agents.IGameAgent {
+	return serv.playingAgents
+}
+
+func (serv *GameServer) setPlayingAgents(playingAgents []string) {
+	setAgentsPlaying := make(map[string]struct{})
+	for _, name := range playingAgents {
+		setAgentsPlaying[name] = struct{}{}
+	}
+
+	serv.playingAgents = make(map[uuid.UUID]agents.IGameAgent)
+	for _, agent := range serv.GetAgentMap() {
+		if _, isPlaying := setAgentsPlaying[agent.GetName()]; isPlaying {
+			serv.playingAgents[agent.GetID()] = agent
+		}
+	}
 }

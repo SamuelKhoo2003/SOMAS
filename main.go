@@ -17,14 +17,14 @@ func main() {
 	resetLoot := flag.Int("agents.reset-loot", -1, "Reset all agent loot to this value and exit")
 	entryCost := flag.Int("entry-cost", infra.DefaultEntryCost, "Loot entry cost to join a match")
 	initialLoot := flag.Int("initial-loot", infra.DefaultInitialLoot, "Initial loot each agent starts with")
+	resetStorage := flag.Bool("reset-storage", false, "Clear the saved storage before starting the game")
 	flag.Parse()
 
 	// management-only flags skip the live simulation
-	runGame := !(*showLoot || *listAgents || *resetLoot >= 0)
+	runGame := !(*showLoot || *listAgents || *resetLoot >= 0 || *resetStorage)
 	connectSocket := runGame
 
-	serv := gameServer.MakeGameServerWithSocket(*iterations, *gamesPerIteration, connectSocket)
-	serv.InitialiseEconomy(*entryCost, *initialLoot)
+	serv := gameServer.MakeGameServerWithSocket(*iterations, *gamesPerIteration, connectSocket, *entryCost, *initialLoot, *resetStorage)
 
 	if *resetLoot >= 0 {
 		serv.ResetAllLoot(*resetLoot)

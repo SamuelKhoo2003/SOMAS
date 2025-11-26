@@ -140,7 +140,7 @@ func (bca *BaseGameAgent) sendOptOutCustom(voteType string) {
 // handle messages
 func (bca *BaseGameAgent) HandleRequestNominatePlayerMessage(msg *RequestNominatePlayerMessage) {
 	agentNames := msg.AgentNames
-	agentNames = bca.NominatePlayers(agentNames)
+	agentNames = bca.Self.NominatePlayers(agentNames)
 	// send reply with agentNames
 	fmt.Printf("Agent %s: Nominating players: %v\n", bca.Name, agentNames)
 	replyMsg := bca.GetReplyPlayerNominationMessage(agentNames)
@@ -255,7 +255,7 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 				return
 			}
 			// Rank all 3 options using Borda
-			ranking := bca.DecideRulesRanked("voting_rules", msg.VoteOptions)
+			ranking := bca.Self.DecideRulesRanked("voting_rules", msg.VoteOptions)
 			fmt.Printf("Controller %s: Borda ranking for voting rules: %v\n", bca.Name, ranking)
 			replyMsg := bca.GetReplyBordaRankingMessage(msg.VoteType, ranking)
 			bca.BroadcastSynchronousMessage(replyMsg)
@@ -269,7 +269,7 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 					return
 				}
 				// Rank the 4 controllers for dictator election
-				ranking := bca.RankDictatorCandidates(msg.VoteOptions)
+				ranking := bca.Self.RankDictatorCandidates(msg.VoteOptions)
 				fmt.Printf("Controller %s: Borda ranking for dictator: %v\n", bca.Name, ranking)
 				replyMsg := bca.GetReplyBordaRankingMessage(msg.VoteType, ranking)
 				bca.BroadcastSynchronousMessage(replyMsg)
@@ -282,7 +282,7 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 				bca.SignalMessagingComplete()
 				return
 			}
-			voteOption := bca.DecideRulesMajority(msg.VoteType, msg.VoteOptions)
+			voteOption := bca.Self.DecideRulesMajority(msg.VoteType, msg.VoteOptions)
 			fmt.Printf("Controller %s: Voting on rules, selected option %d\n", bca.Name, voteOption)
 			replyMsg := bca.GetReplyVoteMessage(msg.VoteType, voteOption)
 			bca.BroadcastSynchronousMessage(replyMsg)
@@ -295,7 +295,7 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 					return
 				}
 				// Use Borda ranking for ranked choice voting
-				ranking := bca.DecideRulesRanked("loot_distribution", msg.VoteOptions)
+				ranking := bca.Self.DecideRulesRanked("loot_distribution", msg.VoteOptions)
 				fmt.Printf("Controller %s: Borda ranking for loot distribution: %v\n", bca.Name, ranking)
 				replyMsg := bca.GetReplyBordaRankingMessage("loot_distribution_borda", ranking)
 				bca.BroadcastSynchronousMessage(replyMsg)
@@ -307,7 +307,7 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 					return
 				}
 				// Use simple voting for simple_majority
-				voteOption := bca.DecideRulesMajority(msg.VoteType, msg.VoteOptions)
+				voteOption := bca.Self.DecideRulesMajority(msg.VoteType, msg.VoteOptions)
 				fmt.Printf("Controller %s: Voting on loot distribution, selected option %d\n", bca.Name, voteOption)
 				replyMsg := bca.GetReplyVoteMessage(msg.VoteType, voteOption)
 				bca.BroadcastSynchronousMessage(replyMsg)
@@ -322,7 +322,7 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 					return
 				}
 				// Use Borda ranking for ranked choice voting
-				ranking := bca.DecideRulesRanked("penalty", msg.VoteOptions)
+				ranking := bca.Self.DecideRulesRanked("penalty", msg.VoteOptions)
 				fmt.Printf("Controller %s: Borda ranking for penalty: %v\n", bca.Name, ranking)
 				replyMsg := bca.GetReplyBordaRankingMessage("penalty_borda", ranking)
 				bca.BroadcastSynchronousMessage(replyMsg)
@@ -334,7 +334,7 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 					return
 				}
 				// Use simple voting for simple_majority
-				voteOption := bca.DecideRulesMajority(msg.VoteType, msg.VoteOptions)
+				voteOption := bca.Self.DecideRulesMajority(msg.VoteType, msg.VoteOptions)
 				fmt.Printf("Controller %s: Voting on penalty, selected option %d\n", bca.Name, voteOption)
 				replyMsg := bca.GetReplyVoteMessage(msg.VoteType, voteOption)
 				bca.BroadcastSynchronousMessage(replyMsg)
@@ -351,7 +351,7 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 			if !spent {
 				fmt.Printf("Dictator %s: deciding loot distribution without energy cost (auto opt-in)\n", bca.Name)
 			}
-			winner := bca.DecideDictatorWinner("loot_distribution", msg.VoteOptions)
+			winner := bca.Self.DecideDictatorWinner("loot_distribution", msg.VoteOptions)
 			fmt.Printf("Dictator %s: Deciding loot distribution: %s\n", bca.Name, msg.VoteOptions[winner])
 			bca.SetLootRule(msg.VoteOptions[winner])
 			confirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", winner)
@@ -363,7 +363,8 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 			if !spent {
 				fmt.Printf("Dictator %s: deciding penalty without energy cost (auto opt-in)\n", bca.Name)
 			}
-			winner := bca.DecideDictatorWinner("penalty", msg.VoteOptions)
+
+			winner := bca.Self.DecideDictatorWinner("penalty", msg.VoteOptions)
 			fmt.Printf("Dictator %s: Deciding penalty: %s\n", bca.Name, msg.VoteOptions[winner])
 			confirmMsg := bca.GetReplyVoteMessage("penalty_confirm", winner)
 			bca.BroadcastSynchronousMessage(confirmMsg)
@@ -391,7 +392,7 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 
 				// self vote
 				if bca.spendEnergyForVote(msg.VoteType, EnergyCostSimpleVote) {
-					selfVote := bca.DecideRulesMajority(msg.VoteType, bca.TeamLeaderVoteRuleOptions[:])
+					selfVote := bca.Self.DecideRulesMajority(msg.VoteType, bca.TeamLeaderVoteRuleOptions[:])
 					bca.TeamLeaderVoteRuleTally[selfVote]++
 					fmt.Printf("Controller Leader %s: Voting on rules, selected option %d\n", bca.Name, selfVote)
 				} else {
@@ -427,7 +428,7 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 
 				// self vote
 				if bca.spendEnergyForVote(msg.VoteType, EnergyCostSimpleVote) {
-					selfVote := bca.DecideRulesMajority(msg.VoteType, bca.TeamLeaderLootOptions[:])
+					selfVote := bca.Self.DecideRulesMajority(msg.VoteType, bca.TeamLeaderLootOptions[:])
 					bca.TeamLeaderLootTally[selfVote]++
 					fmt.Printf("Controller Leader %s: Voting on loot distribution, selected option %d\n", bca.Name, selfVote)
 				} else {
@@ -460,7 +461,7 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 
 				// self vote
 				if bca.spendEnergyForVote(msg.VoteType, EnergyCostSimpleVote) {
-					selfVote := bca.DecideRulesMajority(msg.VoteType, bca.TeamLeaderPenaltyOptions[:])
+					selfVote := bca.Self.DecideRulesMajority(msg.VoteType, bca.TeamLeaderPenaltyOptions[:])
 					bca.TeamLeaderPenaltyTally[selfVote]++
 					fmt.Printf("Controller Leader %s: Voting on penalty, selected option %d\n", bca.Name, selfVote)
 				} else {
@@ -555,14 +556,14 @@ func (bca *BaseGameAgent) HandleCustomMessage(msg *CustomMessage) {
 				fmt.Printf("%s %s: I am now the Dictator\n", RoleName[bca.Role], bca.Name)
 
 				// Dictator decides loot distribution unilaterally
-				lootWinner := bca.DecideDictatorWinner("loot_distribution", bca.TeamLeaderLootOptions[:])
+				lootWinner := bca.Self.DecideDictatorWinner("loot_distribution", bca.TeamLeaderLootOptions[:])
 				fmt.Printf("Dictator %s: Deciding loot distribution: %s\n", bca.Name, bca.TeamLeaderLootOptions[lootWinner])
 				bca.SetLootRule(bca.TeamLeaderLootOptions[lootWinner])
 				lootConfirmMsg := bca.GetReplyVoteMessage("loot_distribution_confirm", lootWinner)
 				bca.BroadcastSynchronousMessage(lootConfirmMsg)
 
 				// Dictator decides penalty unilaterally
-				penaltyWinner := bca.DecideDictatorWinner("penalty", bca.TeamLeaderPenaltyOptions[:])
+				penaltyWinner := bca.Self.DecideDictatorWinner("penalty", bca.TeamLeaderPenaltyOptions[:])
 				fmt.Printf("Dictator %s: Deciding penalty: %s\n", bca.Name, bca.TeamLeaderPenaltyOptions[penaltyWinner])
 				penaltyConfirmMsg := bca.GetReplyVoteMessage("penalty_confirm", penaltyWinner)
 				bca.BroadcastSynchronousMessage(penaltyConfirmMsg)
@@ -771,6 +772,10 @@ func (bca *BaseGameAgent) GetChairCountMap() map[string]int {
 	return bca.ChairCountMap
 }
 
+func (bca *BaseGameAgent) GetChairResults() []string {
+	return bca.ChairResults
+}
+
 func (bca *BaseGameAgent) SetRole(role Role) {
 	bca.Role = role
 }
@@ -797,7 +802,7 @@ func (bca *BaseGameAgent) DecideMajority(voteType string, tally []int) int {
 		}
 	}
 	if tiecount > 1 {
-		winner = bca.ResolveTie(voteType, tiedOptions)
+		winner = bca.Self.ResolveTie(voteType, tiedOptions)
 		fmt.Printf("Controller Leader %s: Tie detected in majority vote among options, option %d chosen to break tie\n", bca.Name, winner)
 	}
 
@@ -853,7 +858,7 @@ func (bca *BaseGameAgent) DecideBordaWinner(voteType string, scores [3]int) int 
 		}
 	}
 	if tiecount > 1 {
-		winner = bca.ResolveTie(voteType, tiedOptions)
+		winner = bca.Self.ResolveTie(voteType, tiedOptions)
 		fmt.Printf("Controller Leader %s: Tie detected in Borda count among options, option %d chosen to break tie\n", bca.Name, winner)
 	}
 

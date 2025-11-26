@@ -29,73 +29,78 @@ var RoleName = map[Role]string{
 }
 
 type BaseGameAgent struct {
-	*agent.BaseAgent[IGameAgent]
-	hero          hero.IHero
-	WinningAction infra.Action
-	Name          string
-	Role          Role
-	Loot          int
-	HeroEnergies  map[hero.HeroType]int
+	*agent.BaseAgent[IGameAgent] `json:"-"`
+	hero                         hero.IHero   `json:"-"`
+	WinningAction                infra.Action `json:"-"`
+	Name                         string
+	Role                         Role `json:"-"`
+	Loot                         int
+	HeroEnergies                 map[hero.HeroType]int `json:"-"`
+
+	Self IGameAgent `json:"-"`
 
 	// 2 assigned actions at start of Phase 3
-	AssignedActions []infra.Action
+	AssignedActions []infra.Action `json:"-"`
 
-	ValidActions map[hero.HeroType][]infra.Action // map of heroes to actions indicating whether they're valid this turn
+	ValidActions map[hero.HeroType][]infra.Action `json:"-"` // map of heroes to actions indicating whether they're valid this turn
 
 	// For phase 1 and 2
-	VotingRules string
-	LootRule    string
+	VotingRules string `json:"-"`
+	LootRule    string `json:"-"`
 
-	ChairCountMap         map[string]int
-	ChairCountVoteReplies int
-	ChairCountNumAgents   int
-	ChairResults          []string
-	ChairPhase1Ready      int
+	ChairCountMap         map[string]int `json:"-"`
+	ChairCountVoteReplies int            `json:"-"`
+	ChairCountNumAgents   int            `json:"-"`
+	ChairResults          []string       `json:"-"`
+	ChairPhase1Ready      int            `json:"-"`
 
-	TeamLeaderVoteRuleOptions [3]string
-	TeamLeaderVoteRuleTally   [3]int
-	TeamLeaderVoteReplies     [4]int
+	TeamLeaderVoteRuleOptions [3]string `json:"-"`
+	TeamLeaderVoteRuleTally   [3]int    `json:"-"`
+	TeamLeaderVoteReplies     [4]int    `json:"-"`
 
-	TeamLeaderLootOptions [3]string
-	TeamLeaderLootTally   [3]int
+	TeamLeaderLootOptions [3]string `json:"-"`
+	TeamLeaderLootTally   [3]int    `json:"-"`
 
-	TeamLeaderPenaltyOptions [3]string
-	TeamLeaderPenaltyTally   [3]int
+	TeamLeaderPenaltyOptions [3]string `json:"-"`
+	TeamLeaderPenaltyTally   [3]int    `json:"-"`
 
 	// Borda voting for meta-vote
-	TeamLeaderVoteRuleBordaScores  [3]int
-	TeamLeaderVoteRuleBordaReplies int
+	TeamLeaderVoteRuleBordaScores  [3]int `json:"-"`
+	TeamLeaderVoteRuleBordaReplies int    `json:"-"`
 
 	// Borda voting for loot distribution (ranked choice)
-	TeamLeaderLootBordaScores  [3]int
-	TeamLeaderLootBordaReplies int
+	TeamLeaderLootBordaScores  [3]int `json:"-"`
+	TeamLeaderLootBordaReplies int    `json:"-"`
 
 	// Borda voting for penalty (ranked choice)
-	TeamLeaderPenaltyBordaScores  [3]int
-	TeamLeaderPenaltyBordaReplies int
+	TeamLeaderPenaltyBordaScores  [3]int `json:"-"`
+	TeamLeaderPenaltyBordaReplies int    `json:"-"`
 
 	// Dictatorship election
-	TeamLeaderDictatorBordaScores  map[string]int
-	TeamLeaderDictatorBordaReplies int
-	ElectedDictator                string
+	TeamLeaderDictatorBordaScores  map[string]int `json:"-"`
+	TeamLeaderDictatorBordaReplies int            `json:"-"`
+	ElectedDictator                string         `json:"-"`
 
 	// For phase 3
-	ChairExpectedActionProposals int
-	ChairReceiveActionProposals  int
-	ChairActionScoreMap          map[string]int
-	ChairActionByKey             map[string]RoundAction
-	ChairPhase3Ready             bool
+	ChairExpectedActionProposals int                    `json:"-"`
+	ChairReceiveActionProposals  int                    `json:"-"`
+	ChairActionScoreMap          map[string]int         `json:"-"`
+	ChairActionByKey             map[string]RoundAction `json:"-"`
+	ChairPhase3Ready             bool                   `json:"-"`
 
-	LastConfirmedAction      *RoundAction // Needed for Phase 3 confirm action
-	IsControllerOfLastAction bool
+	LastConfirmedAction      *RoundAction `json:"-"` // Needed for Phase 3 confirm action
+	IsControllerOfLastAction bool         `json:"-"`
 
 	// Memory and strategy
-	KnownExits []*infra.Tile // Known exit positions
-	KnownShops []*infra.Tile // Known shop positions (all shops)
-	TargetExit *infra.Tile   // Current target exit
-	TargetShop *infra.Tile   // Current target shop (if energy low)
+	KnownExits []*infra.Tile `json:"-"` // Known exit positions
+	KnownShops []*infra.Tile `json:"-"` // Known shop positions (all shops)
+	TargetExit *infra.Tile   `json:"-"` // Current target exit
+	TargetShop *infra.Tile   `json:"-"` // Current target shop (if energy low)
 }
 
+func (bga *BaseGameAgent) SetSelf(self IGameAgent) {
+	bga.Self = self
+}
 func (bga *BaseGameAgent) SetAssignedActions(actions []infra.Action) {
 	bga.AssignedActions = actions
 }
@@ -143,7 +148,7 @@ func (bga *BaseGameAgent) roundActionKey(s RoundAction) string {
 func (bga *BaseGameAgent) HandleRequestRoundProposalsMessage(msg *RequestRoundProposalsMessage) {
 	fmt.Printf("%s: Received RequestRoundProposalsMessage for new round.\n", bga.Name)
 	// Create proposal for this round (Only proposes for own hero type currently)
-	proposals := bga.BuildProposalsFor(bga.GetHeroType())
+	proposals := bga.Self.BuildProposalsFor(bga.GetHeroType())
 	req := bga.GetRequestRoundActionMessage(proposals)
 
 	bga.BroadcastSynchronousMessage(req)
@@ -424,14 +429,14 @@ func (bga *BaseGameAgent) GetVisibleHeroEnergy() map[hero.HeroType]int {
 }
 
 // constructor for BaseGameAgent
-func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name string, role Role) *BaseGameAgent {
+func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name string) *BaseGameAgent {
 	return &BaseGameAgent{
 		BaseAgent:                 agent.CreateBaseAgent(funcs),
 		Name:                      name,
-		Role:                      role,
 		Loot:                      infra.DefaultInitialLoot,
 		LootRule:                  "",
 		HeroEnergies:              make(map[hero.HeroType]int),
+		Role:                      VoterRole,
 		AssignedActions:           []infra.Action{},
 		ValidActions:              make(map[hero.HeroType][]infra.Action),
 		ChairCountMap:             make(map[string]int),
@@ -497,7 +502,7 @@ func (bga *BaseGameAgent) StartRound() {
 		bga.BroadcastSynchronousMessage(bga.GetRequestRoundProposalsMessage())
 
 		// Team leader (chair) builds their own proposals
-		proposal := bga.BuildProposalsFor(bga.GetHeroType())
+		proposal := bga.Self.BuildProposalsFor(bga.GetHeroType())
 		req := bga.GetRequestRoundActionMessage(proposal)
 
 		// Broadcast the chair's own proposal as well (so it's counted in Borda)
@@ -507,7 +512,7 @@ func (bga *BaseGameAgent) StartRound() {
 		return
 	case DictatorRole:
 		// Dictator creates its own proposals and sends to self only (only its own proposals count)
-		proposal := bga.BuildProposalsFor(bga.GetHeroType())
+		proposal := bga.Self.BuildProposalsFor(bga.GetHeroType())
 		req := bga.GetRequestRoundActionMessage(proposal)
 
 		bga.SendSynchronousMessage(req, bga.GetID())
@@ -560,7 +565,7 @@ func (bga *BaseGameAgent) PerformProposedAction() (RoundAction, bool) {
 		return RoundAction{}, false
 	}
 
-	accept := bga.AcceptOrRejectWinningAction(*bga.LastConfirmedAction)
+	accept := bga.Self.AcceptOrRejectWinningAction(*bga.LastConfirmedAction)
 
 	if accept {
 		fmt.Printf("%s: Server asked me to perform winning action; I ACCEPT. Action=%v, Hero=%v\n",
