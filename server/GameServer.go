@@ -223,6 +223,7 @@ func (serv *GameServer) runRound() {
 func (serv *GameServer) UpdateAgentValidActions() {
 	validActions := make(map[hero.HeroType][]infra.Action, len(serv.heroes))
 	energyByHero := make(map[hero.HeroType]int, len(serv.heroes))
+	positionsByHero := make(map[hero.HeroType]infra.Position, len(serv.heroes))
 	for heroType, hero := range serv.heroes {
 		validHeroActions := []infra.Action(nil)
 		for _, action := range infra.ActionsList {
@@ -233,6 +234,9 @@ func (serv *GameServer) UpdateAgentValidActions() {
 		validActions[heroType] = validHeroActions
 		if hero != nil {
 			energyByHero[heroType] = hero.GetEnergy()
+			if !hero.HasExited() {
+				positionsByHero[heroType] = hero.GetPos()
+			}
 		}
 		actionNames := []string(nil)
 		for _, action := range validHeroActions {
@@ -246,6 +250,7 @@ func (serv *GameServer) UpdateAgentValidActions() {
 	for _, agent := range serv.GetPlayingAgentsMap() {
 		agent.SetValidActions(validActions)
 		agent.SetVisibleHeroEnergy(energyByHero)
+		agent.SetVisibleHeroPositions(positionsByHero)
 	}
 }
 

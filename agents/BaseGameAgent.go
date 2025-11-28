@@ -35,7 +35,8 @@ type BaseGameAgent struct {
 	Name                         string
 	Role                         Role `json:"-"`
 	Loot                         int
-	HeroEnergies                 map[hero.HeroType]int `json:"-"`
+	HeroEnergies                 map[hero.HeroType]int            `json:"-"`
+	HeroPositions                map[hero.HeroType]infra.Position `json:"-"`
 
 	Self IGameAgent `json:"-"`
 
@@ -426,6 +427,21 @@ func (bga *BaseGameAgent) SetVisibleHeroEnergy(energies map[hero.HeroType]int) {
 
 func (bga *BaseGameAgent) GetVisibleHeroEnergy() map[hero.HeroType]int {
 	return bga.HeroEnergies
+}
+
+func (bga *BaseGameAgent) SetVisibleHeroPositions(positions map[hero.HeroType]infra.Position) {
+	if positions == nil {
+		bga.HeroPositions = nil
+		return
+	}
+	bga.HeroPositions = make(map[hero.HeroType]infra.Position, len(positions))
+	for k, v := range positions {
+		bga.HeroPositions[k] = v
+	}
+}
+
+func (bga *BaseGameAgent) GetVisibleHeroPositions() map[hero.HeroType]infra.Position {
+	return bga.HeroPositions
 }
 
 // constructor for BaseGameAgent

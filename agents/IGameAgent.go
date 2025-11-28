@@ -29,6 +29,8 @@ type IGameAgent interface {
 	SetExpectedActionProposals(expected int)
 	SetVisibleHeroEnergy(energies map[hero.HeroType]int)
 	GetVisibleHeroEnergy() map[hero.HeroType]int
+	SetVisibleHeroPositions(positions map[hero.HeroType]infra.Position)
+	GetVisibleHeroPositions() map[hero.HeroType]infra.Position
 
 	// Action assignment
 	SetAssignedActions(actions []infra.Action)
