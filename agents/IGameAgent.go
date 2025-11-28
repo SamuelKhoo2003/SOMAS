@@ -2,6 +2,7 @@ package agents
 
 import (
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/agent"
+	"github.com/google/uuid"
 	"github.com/jfgavin/SOMAS-CW-2025/hero"
 	"github.com/jfgavin/SOMAS-CW-2025/infra"
 )
@@ -88,6 +89,7 @@ type IGameAgent interface {
 	GetChairCountMap() map[string]int
 	GetChairResults() []string
 	SetRole(role Role)
+	SetAgentUUIDtoNameMap(agentUUIDtoName map[uuid.UUID]string)
 
 	// Helper functions
 	DecideMajority(voteType string, tally []int) int

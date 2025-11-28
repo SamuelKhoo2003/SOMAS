@@ -2,7 +2,6 @@ package agents
 
 import (
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/message"
-	"github.com/google/uuid"
 	"github.com/jfgavin/SOMAS-CW-2025/hero"
 	"github.com/jfgavin/SOMAS-CW-2025/infra"
 )
@@ -80,7 +79,6 @@ type RequestRoundProposalsMessage struct {
 type RequestRoundActionMessage struct {
 	// send from players to chair - private
 	message.BaseMessage
-	ProposerName         string
 	ProposedRoundActions []RoundAction
 }
 
@@ -92,9 +90,7 @@ type ReplyConfirmedRoundActionMessage struct {
 
 type AcceptOrRejectDecisionMessage struct {
 	message.BaseMessage
-	Accept    bool
-	AgentName string
-	AgentUUID uuid.UUID
+	Accept bool
 }
 
 func (cm *RequestNominatePlayerMessage) InvokeMessageHandler(agent IGameAgent) {

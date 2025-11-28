@@ -1225,6 +1225,15 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool, entry
 
 	serv.LoadAllAgents(resetStorage)
 
+	// Set agent UUID to name map for all agents
+	agentUUIDtoName := make(map[uuid.UUID]string)
+	for _, ag := range serv.GetAgentMap() {
+		agentUUIDtoName[ag.GetID()] = ag.GetName()
+	}
+	for _, ag := range serv.GetAgentMap() {
+		ag.SetAgentUUIDtoNameMap(agentUUIDtoName)
+	}
+
 	fmt.Println("===INITIAL GRID===:")
 	serv.PrintGrid()
 

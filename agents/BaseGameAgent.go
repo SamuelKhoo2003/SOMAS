@@ -11,11 +11,6 @@ import (
 	"github.com/jfgavin/SOMAS-CW-2025/infra"
 )
 
-type Pair[T, U any] struct {
-	First  T
-	Second U
-}
-
 type Role int
 
 const (
@@ -108,11 +103,12 @@ type BaseGameAgent struct {
 	TargetExit *infra.Tile   `json:"-"` // Current target exit
 	TargetShop *infra.Tile   `json:"-"` // Current target shop (if energy low)
 
-	LastConfirmedAction             *RoundAction            `json:"-"` // Needed for Phase 3 confirm action
-	LastConfirmedActionAccepted     bool                    `json:"-"` // whether the agent accepted the last confirmed action
-	WhomControlsLastConfirmedAction Pair[string, uuid.UUID] `json:"-"` // name and uuid of agent who has control over the last confirmed action
+	LastConfirmedAction             *RoundAction `json:"-"` // Needed for Phase 3 confirm action
+	LastConfirmedActionAccepted     bool         `json:"-"` // whether the agent accepted the last confirmed action
+	WhomControlsLastConfirmedAction string       `json:"-"` // name of agent who has control over the last confirmed action
 
-	RoundsRemaining int `json:"-"` // Timer: number of rounds remaining
+	RoundsRemaining int                  `json:"-"` // Timer: number of rounds remaining
+	agentUUIDtoName map[uuid.UUID]string `json:"-"` // map of agent UUIDs to names
 }
 
 func (bga *BaseGameAgent) SetSelf(self IGameAgent) {
@@ -146,7 +142,6 @@ func (bga *BaseGameAgent) GetRequestRoundProposalsMessage() *RequestRoundProposa
 func (bga *BaseGameAgent) GetRequestRoundActionMessage(proposedActions []RoundAction) *RequestRoundActionMessage {
 	return &RequestRoundActionMessage{
 		BaseMessage:          bga.CreateBaseMessage(),
-		ProposerName:         bga.Name,
 		ProposedRoundActions: proposedActions,
 	}
 }
@@ -162,8 +157,6 @@ func (bga *BaseGameAgent) GetAcceptOrRejectDecisionMessage(accept bool) *AcceptO
 	return &AcceptOrRejectDecisionMessage{
 		BaseMessage: bga.CreateBaseMessage(),
 		Accept:      accept,
-		AgentName:   bga.GetName(),
-		AgentUUID:   bga.GetID(),
 	}
 }
 
@@ -189,7 +182,7 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 	}
 
 	// Debug print all proposal actions rankings
-	fmt.Printf("Agent %s: Proposed Actions (ranked):\n", msg.GetSender())
+	fmt.Printf("Agent %s: Proposed Actions (ranked):\n", bga.agentUUIDtoName[msg.GetSender()])
 	for i, action := range msg.ProposedRoundActions {
 		fmt.Printf("  #%d -> Action=%v, Hero=%v\n",
 			i+1,
@@ -201,7 +194,9 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 		bga.privateCurrentRoundAgentProposals = make(map[string][]RoundAction)
 	}
 
-	bga.privateCurrentRoundAgentProposals[msg.ProposerName] = msg.ProposedRoundActions
+	proposerName := bga.agentUUIDtoName[msg.GetSender()]
+
+	bga.privateCurrentRoundAgentProposals[proposerName] = msg.ProposedRoundActions
 
 	// Ensure chair-side variables for keeping track of vote count is initialised
 	if bga.ChairActionScoreMap == nil {
@@ -356,14 +351,15 @@ func (bga *BaseGameAgent) HandleReplyConfirmedRoundActionMessage(msg *ReplyConfi
 }
 
 func (bga *BaseGameAgent) HandleAcceptOrRejectDecisionMessage(msg *AcceptOrRejectDecisionMessage) {
-	bga.WhomControlsLastConfirmedAction = Pair[string, uuid.UUID]{msg.AgentName, msg.AgentUUID}
+	// Get name from sender UUID
+	bga.WhomControlsLastConfirmedAction = bga.agentUUIDtoName[msg.GetSender()]
 	if msg.Accept {
 		bga.LastConfirmedActionAccepted = true
 	} else {
 		bga.LastConfirmedActionAccepted = false
 	}
-	fmt.Printf("%s: Acknowledged %s (UUID: %s) has %s the last confirmed action.\n",
-		bga.Name, bga.WhomControlsLastConfirmedAction.First, bga.WhomControlsLastConfirmedAction.Second.String(), map[bool]string{true: "accepted", false: "rejected"}[msg.Accept])
+	fmt.Printf("%s: Acknowledged %s has %s the last confirmed action.\n",
+		bga.Name, bga.WhomControlsLastConfirmedAction, map[bool]string{true: "accepted", false: "rejected"}[msg.Accept])
 }
 
 func (bga *BaseGameAgent) GetHeroType() hero.HeroType {
@@ -493,6 +489,10 @@ func (bga *BaseGameAgent) SetVisibleHeroPositions(positions map[hero.HeroType]in
 
 func (bga *BaseGameAgent) GetVisibleHeroPositions() map[hero.HeroType]infra.Position {
 	return bga.HeroPositions
+}
+
+func (bga *BaseGameAgent) SetAgentUUIDtoNameMap(agentUUIDtoName map[uuid.UUID]string) {
+	bga.agentUUIDtoName = agentUUIDtoName
 }
 
 // constructor for BaseGameAgent
@@ -633,7 +633,7 @@ func (bga *BaseGameAgent) PerformProposedAction() (RoundAction, bool) {
 
 	accept := bga.Self.AcceptOrRejectWinningAction(*bga.LastConfirmedAction)
 	acknowledgeMsg := bga.GetAcceptOrRejectDecisionMessage(accept)
-	bga.WhomControlsLastConfirmedAction = Pair[string, uuid.UUID]{bga.GetName(), bga.GetID()}
+	bga.WhomControlsLastConfirmedAction = bga.Name
 	bga.LastConfirmedActionAccepted = accept
 
 	if accept {
