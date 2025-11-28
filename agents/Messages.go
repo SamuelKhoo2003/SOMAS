@@ -79,7 +79,7 @@ type RequestRoundProposalsMessage struct {
 type RequestRoundActionMessage struct {
 	// send from players to chair - private
 	message.BaseMessage
-	// MVP: rank list of proposed actions for the round
+	ProposerName         string
 	ProposedRoundActions []RoundAction
 }
 

@@ -100,6 +100,7 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 		if err := StreamGameIteration(serv, iterationIdx, gameIdx, round); err != nil {
 			fmt.Fprintf(os.Stderr, "failed to stream game state: %v\n", err)
 		}
+		serv.RunEndOfTurn()
 	}
 
 	fmt.Printf("\n====================[ GAME %d COMPLETE AFTER %d ROUNDS ]====================\n", gameIdx, round)
@@ -370,13 +371,31 @@ func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 	}
 }
 
+func (serv *GameServer) RunEndOfTurn() {
+	var previousRoundVotes map[string][]agents.RoundAction
+	var uuid uuid.UUID
+
+	for _, ag := range serv.GetPlayingAgentsMap() {
+		role := ag.GetRoundRole()
+		if (role != agents.ControllerLeaderRole && role != agents.DictatorRole) || (role == agents.ControllerLeaderRole && ag.GetVotingRules() == "dictatorship") {
+			continue
+		}
+
+		previousRoundVotes = ag.GetPreviousRoundVotes()
+		uuid = ag.GetID()
+	}
+
+	for _, ag := range serv.GetPlayingAgentsMap() {
+		if ag.GetID() != uuid {
+			ag.SetPreviousRoundVotes(previousRoundVotes)
+		}
+	}
+	fmt.Print("\n====================[ ROUND OVER ]====================\n")
+}
+
 // just implement GameRunner
 func (serv *GameServer) RunEndOfIteration(int) {
 	fmt.Print("\n====================[ ITERATION OVER ]====================\n")
-	// MVP Requirement: No communication during iteration
-	// Communication happens between iterations
-	fmt.Println("===MESSAGING (Between Iterations)===:")
-	serv.RunMessagingTurn()
 }
 
 // output current grid of agents
@@ -450,6 +469,14 @@ func (serv *GameServer) PrintGrid() {
 	}
 }
 
+func (serv *GameServer) getAgentToHeroMap() map[string]hero.IHero {
+	agentToHero := make(map[string]hero.IHero)
+	for _, ag := range serv.GetPlayingAgentsMap() {
+		agentToHero[ag.GetName()] = serv.heroes[ag.GetHeroType()]
+	}
+	return agentToHero
+}
+
 // RunAction coordinates the team decision phase and executes the agreed action immediately.
 func (serv *GameServer) RunAction() {
 	agentsMap := serv.GetPlayingAgentsMap()
@@ -470,8 +497,12 @@ func (serv *GameServer) RunAction() {
 		ag.ResetStartRound()
 	}
 
+	var newGameState agents.GameState = agents.GameState{
+		Environment:    *serv.env,
+		AgentToHeroMap: serv.getAgentToHeroMap(),
+	}
 	for _, ag := range agentsMap {
-		ag.StartRound()
+		ag.StartRound(newGameState)
 	}
 
 	for _, ag := range agentsMap {
@@ -1076,49 +1107,6 @@ func (serv *GameServer) ResetAllLoot(value int) {
 	}
 }
 
-// make all agents message
-func (serv *GameServer) RunMessagingTurn() {
-	// Server-side coordination: Share information between all agents
-	// This allows agents to work with other agents through server coordination
-	serv.ShareInformationBetweenAgents()
-}
-
-// ========== WORK WITH OTHER AGENTS (Communication) ==========
-// ShareInformationBetweenAgents shares information between all agents
-// This uses GetAllAgents to work with other agents
-func (serv *GameServer) ShareInformationBetweenAgents() {
-	allAgents := serv.GetAgentMap()
-
-	// Share information between all pairs of agents
-	for _, agent1 := range allAgents {
-		uga1, ok1 := agent1.(*agents.UserGameAgent)
-		if !ok1 {
-			continue
-		}
-
-		for _, agent2 := range allAgents {
-			if agent1 == agent2 {
-				continue // Skip self
-			}
-
-			uga2, ok2 := agent2.(*agents.UserGameAgent)
-			if !ok2 {
-				continue
-			}
-
-			// Share exits
-			for _, exit := range uga1.KnownExits {
-				uga2.AddKnownExit(exit)
-			}
-
-			// Share shops
-			for _, shop := range uga1.KnownShops {
-				uga2.AddKnownShop(shop)
-			}
-		}
-	}
-}
-
 // Check if any hero has run out of energy (game-ending condition)
 func (serv *GameServer) HasHeroOutOfEnergy() bool {
 	for _, hero := range serv.heroes {
@@ -1226,15 +1214,6 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool, entry
 		// Initialise agent
 		var ga agents.IGameAgent = allAgents[i]
 		ga.SetLootBalance(serv.initialLoot)
-		if uga, ok := ga.(*agents.UserGameAgent); ok {
-			// Agents know all exits and shops from the start (they can see the mall layout)
-			for _, exitTile := range serv.startMall.ExitTiles {
-				uga.AddKnownExit(exitTile)
-			}
-			for _, shopTile := range serv.startMall.ExitTiles {
-				uga.AddKnownShop(shopTile)
-			}
-		}
 		serv.AddAgent(ga)
 
 		if i < len(heroNames) {
@@ -1292,13 +1271,6 @@ func (serv *GameServer) ResetHeroesForNewGame() {
 		h.SetTile(startTiles[posIdx%len(startTiles)])
 		h.ResetLoot()
 		h.SetExited(false)
-	}
-
-	for _, agent := range serv.GetPlayingAgentsMap() {
-		if uga, ok := agent.(*agents.UserGameAgent); ok {
-			uga.ResetPerGameMemory()
-			uga.ResetKnowledge(serv.startMall.ExitTiles, serv.startMall.ShopTiles)
-		}
 	}
 }
 

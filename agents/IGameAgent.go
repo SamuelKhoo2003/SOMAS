@@ -17,6 +17,9 @@ type IGameAgent interface {
 	GetAssignedHero() hero.IHero
 	GetHeroType() hero.HeroType
 
+	// GameState
+	GetGameState() GameState
+
 	// Economy
 	GetLootBalance() int
 	SetLootBalance(amount int)
@@ -53,8 +56,7 @@ type IGameAgent interface {
 	HandleReplyConfirmedRoundActionMessage(msg *ReplyConfirmedRoundActionMessage)
 
 	ResetStartRound()
-	ResetKnowledge(exits, shops []*infra.Tile)
-	StartRound() /// To be invoked by GameServer every round (Movement turn) in phase 3
+	StartRound(gameState GameState) /// To be invoked by GameServer every round (Movement turn) in phase 3
 	GetVotingRules() string
 	GetChairPhase3Ready() bool
 
@@ -87,6 +89,8 @@ type IGameAgent interface {
 	// Helper functions
 	DecideMajority(voteType string, tally []int) int
 	PerformProposedAction() (RoundAction, bool) ///// new for phase 3 ////////
+	GetPreviousRoundVotes() map[string][]RoundAction
+	SetPreviousRoundVotes(votes map[string][]RoundAction)
 
 	// UserGameAgent overrides to customize behavior
 	// Phase 1 & 2
@@ -98,6 +102,11 @@ type IGameAgent interface {
 	ResolveTie(voteType string, tiedOptions []int) int
 	ResolveDictatorTie(tiedCandidates []string) string
 	// Phase 3
-	BuildProposalsFor(ht hero.HeroType) []RoundAction
+	BuildProposalsFor() []RoundAction
 	AcceptOrRejectWinningAction(winningAction RoundAction) bool
+}
+
+type GameState struct {
+	Environment    infra.Environment
+	AgentToHeroMap map[string]hero.IHero
 }

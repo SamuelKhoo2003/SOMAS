@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/jfgavin/SOMAS-CW-2025/agents"
-	"github.com/jfgavin/SOMAS-CW-2025/hero"
 )
 
 // third tier of composition - embed BaseGameAgent...
@@ -15,10 +14,11 @@ type Group3Agent struct {
 	Counter int
 }
 
-func (uga *Group3Agent) BuildProposalsFor(ht hero.HeroType) []agents.RoundAction {
+func (uga *Group3Agent) BuildProposalsFor() []agents.RoundAction {
+	fmt.Println("Group3Agent: BuildProposalsFor, previous rounds votes:", uga.GetPreviousRoundVotes())
 	uga.Counter++
-	fmt.Println("Group3Agent BuildProposalsFor called, counter:", uga.Counter)
-	return uga.BaseGameAgent.BuildProposalsFor(uga.GetHeroType())
+	fmt.Println("Group3Agent: BuildProposalsFor called, counter:", uga.Counter)
+	return uga.BaseGameAgent.BuildProposalsFor()
 }
 
 // DoMessaging overrides base implementation to share information with other agents

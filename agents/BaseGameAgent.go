@@ -40,6 +40,8 @@ type BaseGameAgent struct {
 
 	Self IGameAgent `json:"-"`
 
+	gameState GameState `json:"-"`
+
 	// 2 assigned actions at start of Phase 3
 	AssignedActions []infra.Action `json:"-"`
 
@@ -92,11 +94,9 @@ type BaseGameAgent struct {
 	LastConfirmedAction      *RoundAction `json:"-"` // Needed for Phase 3 confirm action
 	IsControllerOfLastAction bool         `json:"-"`
 
-	// Memory and strategy
-	KnownExits []*infra.Tile `json:"-"` // Known exit positions
-	KnownShops []*infra.Tile `json:"-"` // Known shop positions (all shops)
-	TargetExit *infra.Tile   `json:"-"` // Current target exit
-	TargetShop *infra.Tile   `json:"-"` // Current target shop (if energy low)
+	// DO NOT ACCESS THESE FIELDS DIRECTLY IN YOUR STRATEGY, USE THEIR HELPER FUNCTIONS
+	previousRoundAgentProposals       map[string][]RoundAction `json:"-"`
+	privateCurrentRoundAgentProposals map[string][]RoundAction `json:"-"`
 }
 
 func (bga *BaseGameAgent) SetSelf(self IGameAgent) {
@@ -130,6 +130,7 @@ func (bga *BaseGameAgent) GetRequestRoundProposalsMessage() *RequestRoundProposa
 func (bga *BaseGameAgent) GetRequestRoundActionMessage(proposedActions []RoundAction) *RequestRoundActionMessage {
 	return &RequestRoundActionMessage{
 		BaseMessage:          bga.CreateBaseMessage(),
+		ProposerName:         bga.Name,
 		ProposedRoundActions: proposedActions,
 	}
 }
@@ -149,7 +150,7 @@ func (bga *BaseGameAgent) roundActionKey(s RoundAction) string {
 func (bga *BaseGameAgent) HandleRequestRoundProposalsMessage(msg *RequestRoundProposalsMessage) {
 	fmt.Printf("%s: Received RequestRoundProposalsMessage for new round.\n", bga.Name)
 	// Create proposal for this round (Only proposes for own hero type currently)
-	proposals := bga.Self.BuildProposalsFor(bga.GetHeroType())
+	proposals := bga.getValidProposedActions()
 	req := bga.GetRequestRoundActionMessage(proposals)
 
 	bga.BroadcastSynchronousMessage(req)
@@ -170,6 +171,12 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 			infra.ActionName[action.Action],
 			hero.HeroName[action.HeroType])
 	}
+
+	if bga.privateCurrentRoundAgentProposals == nil {
+		bga.privateCurrentRoundAgentProposals = make(map[string][]RoundAction)
+	}
+
+	bga.privateCurrentRoundAgentProposals[msg.ProposerName] = msg.ProposedRoundActions
 
 	// Ensure chair-side variables for keeping track of vote count is initialised
 	if bga.ChairActionScoreMap == nil {
@@ -273,6 +280,10 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 				hero.HeroName[confirmed.HeroType],
 			)
 		}
+
+		// move the votes so that they can be used in the next round
+		bga.previousRoundAgentProposals = bga.privateCurrentRoundAgentProposals
+		bga.privateCurrentRoundAgentProposals = nil
 
 		// Broadcast the FINAL winning action to everyone
 		confirmMsg := bga.GetReplyConfirmedRoundActionMessage(confirmed)
@@ -481,16 +492,15 @@ func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name stri
 		ChairActionByKey:             nil,
 		ChairPhase3Ready:             false,
 
-		// Memory and strategy
-		KnownExits: []*infra.Tile{},
-		KnownShops: []*infra.Tile{},
-		TargetExit: nil,
-		TargetShop: nil,
+		previousRoundAgentProposals:       nil,
+		privateCurrentRoundAgentProposals: nil,
 	}
 }
 
 // SERVER INVOKES THIS EVERY ROUND, PASSES GAME STATE IN HERE SO AGENTS CAN DECIDE
-func (bga *BaseGameAgent) StartRound() {
+func (bga *BaseGameAgent) StartRound(gameState GameState) {
+	bga.gameState = gameState
+
 	if bga.hero == nil || bga.hero.HasExited() {
 		// Do nothing if inactive; chair/dictator shouldn't block the server loop
 		if bga.Role == ControllerLeaderRole || bga.Role == DictatorRole {
@@ -518,7 +528,7 @@ func (bga *BaseGameAgent) StartRound() {
 		bga.BroadcastSynchronousMessage(bga.GetRequestRoundProposalsMessage())
 
 		// Team leader (chair) builds their own proposals
-		proposal := bga.Self.BuildProposalsFor(bga.GetHeroType())
+		proposal := bga.getValidProposedActions()
 		req := bga.GetRequestRoundActionMessage(proposal)
 
 		// Broadcast the chair's own proposal as well (so it's counted in Borda)
@@ -528,7 +538,7 @@ func (bga *BaseGameAgent) StartRound() {
 		return
 	case DictatorRole:
 		// Dictator creates its own proposals and sends to self only (only its own proposals count)
-		proposal := bga.Self.BuildProposalsFor(bga.GetHeroType())
+		proposal := bga.getValidProposedActions()
 		req := bga.GetRequestRoundActionMessage(proposal)
 
 		bga.SendSynchronousMessage(req, bga.GetID())
@@ -539,9 +549,9 @@ func (bga *BaseGameAgent) StartRound() {
 }
 
 // Build proposals for round action: pick own hero and a random valid action from the hero's current options.
-func (bga *BaseGameAgent) BuildProposalsFor(ht hero.HeroType) []RoundAction {
+func (bga *BaseGameAgent) BuildProposalsFor() []RoundAction {
 	validActionMap := bga.GetValidActions()
-	validActions := validActionMap[ht]
+	validActions := validActionMap[bga.GetHeroType()]
 	if len(validActions) == 0 {
 		return []RoundAction{}
 	}
@@ -550,7 +560,7 @@ func (bga *BaseGameAgent) BuildProposalsFor(ht hero.HeroType) []RoundAction {
 
 	return []RoundAction{{
 		Action:   chosenAction,
-		HeroType: ht,
+		HeroType: bga.GetHeroType(),
 	}}
 }
 
@@ -617,17 +627,6 @@ func (bga *BaseGameAgent) FindNearestTile(tiles []*infra.Tile) *infra.Tile {
 	}
 
 	return nearest
-}
-
-// Helper: Find nearest unlooted shop
-func (bga *BaseGameAgent) FindNearestUnlootedShop() *infra.Tile {
-	unlootedShops := []*infra.Tile{}
-	for _, shop := range bga.KnownShops {
-		if shop.LootValue > 0 {
-			unlootedShops = append(unlootedShops, shop)
-		}
-	}
-	return bga.FindNearestTile(unlootedShops)
 }
 
 // Helper: Calculate Manhattan distance
@@ -705,40 +704,30 @@ func abs(x int) int {
 	return x
 }
 
-// AddKnownExit adds an exit to memory
-func (bga *BaseGameAgent) AddKnownExit(tile *infra.Tile) {
-	// Check if already known
-	for _, knownExit := range bga.KnownExits {
-		if tile == knownExit {
-			return
+func (bga *BaseGameAgent) GetPreviousRoundVotes() map[string][]RoundAction {
+	return bga.previousRoundAgentProposals
+}
+
+func (bga *BaseGameAgent) SetPreviousRoundVotes(votes map[string][]RoundAction) {
+	bga.previousRoundAgentProposals = votes
+}
+
+func (bga *BaseGameAgent) GetGameState() GameState {
+	return bga.gameState
+}
+
+func (bga *BaseGameAgent) getValidProposedActions() []RoundAction {
+	proposals := bga.Self.BuildProposalsFor()
+	filteredProposals := []RoundAction{}
+
+	for _, roundActions := range proposals {
+		validActions := bga.GetValidActions()[roundActions.HeroType]
+		for _, action := range validActions {
+			if action == roundActions.Action {
+				filteredProposals = append(filteredProposals, roundActions)
+			}
 		}
 	}
-	bga.KnownExits = append(bga.KnownExits, tile)
-	// Update target
-	bga.TargetExit = bga.FindNearestTile(bga.KnownExits)
-}
 
-// AddKnownShop adds a shop to memory
-func (bga *BaseGameAgent) AddKnownShop(shop *infra.Tile) {
-	// Check if already known
-	for _, known := range bga.KnownShops {
-		if shop == known {
-			return
-		}
-	}
-	bga.KnownShops = append(bga.KnownShops, shop)
-	// Update target
-	bga.TargetShop = bga.FindNearestUnlootedShop()
-}
-
-// ResetPerGameMemory clears round-specific targets between games
-func (bga *BaseGameAgent) ResetPerGameMemory() {
-	bga.TargetExit = nil
-	bga.TargetShop = nil
-}
-
-// ResetKnowledge replaces the agent's view of exits and shops
-func (bga *BaseGameAgent) ResetKnowledge(exits, shops []*infra.Tile) {
-	bga.KnownExits = exits
-	bga.KnownShops = shops
+	return filteredProposals
 }
