@@ -6,9 +6,15 @@ import (
 	"math/rand"
 
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/agent"
+	"github.com/google/uuid"
 	"github.com/jfgavin/SOMAS-CW-2025/hero"
 	"github.com/jfgavin/SOMAS-CW-2025/infra"
 )
+
+type Pair[T, U any] struct {
+	First  T
+	Second U
+}
 
 type Role int
 
@@ -91,12 +97,22 @@ type BaseGameAgent struct {
 	ChairActionByKey             map[string]RoundAction `json:"-"`
 	ChairPhase3Ready             bool                   `json:"-"`
 
-	LastConfirmedAction      *RoundAction `json:"-"` // Needed for Phase 3 confirm action
-	IsControllerOfLastAction bool         `json:"-"`
+	IsControllerOfLastAction bool `json:"-"`
 
 	// DO NOT ACCESS THESE FIELDS DIRECTLY IN YOUR STRATEGY, USE THEIR HELPER FUNCTIONS
 	previousRoundAgentProposals       map[string][]RoundAction `json:"-"`
 	privateCurrentRoundAgentProposals map[string][]RoundAction `json:"-"`
+	// Memory and strategy
+	KnownExits []*infra.Tile `json:"-"` // Known exit positions
+	KnownShops []*infra.Tile `json:"-"` // Known shop positions (all shops)
+	TargetExit *infra.Tile   `json:"-"` // Current target exit
+	TargetShop *infra.Tile   `json:"-"` // Current target shop (if energy low)
+
+	LastConfirmedAction             *RoundAction            `json:"-"` // Needed for Phase 3 confirm action
+	LastConfirmedActionAccepted     bool                    `json:"-"` // whether the agent accepted the last confirmed action
+	WhomControlsLastConfirmedAction Pair[string, uuid.UUID] `json:"-"` // name and uuid of agent who has control over the last confirmed action
+
+	RoundsRemaining int `json:"-"` // Timer: number of rounds remaining
 }
 
 func (bga *BaseGameAgent) SetSelf(self IGameAgent) {
@@ -139,6 +155,15 @@ func (bga *BaseGameAgent) GetReplyConfirmedRoundActionMessage(confirmedAction Ro
 	return &ReplyConfirmedRoundActionMessage{
 		BaseMessage:          bga.CreateBaseMessage(),
 		ConfirmedRoundAction: confirmedAction,
+	}
+}
+
+func (bga *BaseGameAgent) GetAcceptOrRejectDecisionMessage(accept bool) *AcceptOrRejectDecisionMessage {
+	return &AcceptOrRejectDecisionMessage{
+		BaseMessage: bga.CreateBaseMessage(),
+		Accept:      accept,
+		AgentName:   bga.GetName(),
+		AgentUUID:   bga.GetID(),
 	}
 }
 
@@ -330,6 +355,17 @@ func (bga *BaseGameAgent) HandleReplyConfirmedRoundActionMessage(msg *ReplyConfi
 	}
 }
 
+func (bga *BaseGameAgent) HandleAcceptOrRejectDecisionMessage(msg *AcceptOrRejectDecisionMessage) {
+	bga.WhomControlsLastConfirmedAction = Pair[string, uuid.UUID]{msg.AgentName, msg.AgentUUID}
+	if msg.Accept {
+		bga.LastConfirmedActionAccepted = true
+	} else {
+		bga.LastConfirmedActionAccepted = false
+	}
+	fmt.Printf("%s: Acknowledged %s (UUID: %s) has %s the last confirmed action.\n",
+		bga.Name, bga.WhomControlsLastConfirmedAction.First, bga.WhomControlsLastConfirmedAction.Second.String(), map[bool]string{true: "accepted", false: "rejected"}[msg.Accept])
+}
+
 func (bga *BaseGameAgent) GetHeroType() hero.HeroType {
 	if bga.hero == nil {
 		return hero.Dwarf // default
@@ -423,6 +459,10 @@ func (bga *BaseGameAgent) SetExpectedActionProposals(expected int) {
 		expected = 0
 	}
 	bga.ChairExpectedActionProposals = expected
+}
+
+func (bga *BaseGameAgent) SetRoundsRemaining(rounds int) {
+	bga.RoundsRemaining = rounds
 }
 
 func (bga *BaseGameAgent) SetVisibleHeroEnergy(energies map[hero.HeroType]int) {
@@ -592,6 +632,9 @@ func (bga *BaseGameAgent) PerformProposedAction() (RoundAction, bool) {
 	}
 
 	accept := bga.Self.AcceptOrRejectWinningAction(*bga.LastConfirmedAction)
+	acknowledgeMsg := bga.GetAcceptOrRejectDecisionMessage(accept)
+	bga.WhomControlsLastConfirmedAction = Pair[string, uuid.UUID]{bga.GetName(), bga.GetID()}
+	bga.LastConfirmedActionAccepted = accept
 
 	if accept {
 		fmt.Printf("%s: Server asked me to perform winning action; I ACCEPT. Action=%v, Hero=%v\n",
@@ -599,10 +642,11 @@ func (bga *BaseGameAgent) PerformProposedAction() (RoundAction, bool) {
 			infra.ActionName[bga.LastConfirmedAction.Action],
 			hero.HeroName[bga.LastConfirmedAction.HeroType],
 		)
+		bga.BroadcastSynchronousMessage(acknowledgeMsg)
 		return *bga.LastConfirmedAction, true // gives the server the action to perform when agent said yes.
 	}
-
 	fmt.Printf("%s: Server asked me to perform winning action; I REFUSE.\n", bga.Name)
+	bga.BroadcastSynchronousMessage(acknowledgeMsg)
 	return RoundAction{}, false
 }
 

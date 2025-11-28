@@ -34,6 +34,7 @@ type IGameAgent interface {
 	GetVisibleHeroEnergy() map[hero.HeroType]int
 	SetVisibleHeroPositions(positions map[hero.HeroType]infra.Position)
 	GetVisibleHeroPositions() map[hero.HeroType]infra.Position
+	SetRoundsRemaining(rounds int)
 
 	// Action assignment
 	SetAssignedActions(actions []infra.Action)
@@ -49,11 +50,13 @@ type IGameAgent interface {
 	GetRequestRoundProposalsMessage() *RequestRoundProposalsMessage
 	GetRequestRoundActionMessage(proposedActions []RoundAction) *RequestRoundActionMessage
 	GetReplyConfirmedRoundActionMessage(confirmedAction RoundAction) *ReplyConfirmedRoundActionMessage
+	GetAcceptOrRejectDecisionMessage(accept bool) *AcceptOrRejectDecisionMessage
 
 	// message handlers
 	HandleRequestRoundProposalsMessage(msg *RequestRoundProposalsMessage)
 	HandleRequestRoundActionMessage(msg *RequestRoundActionMessage)
 	HandleReplyConfirmedRoundActionMessage(msg *ReplyConfirmedRoundActionMessage)
+	HandleAcceptOrRejectDecisionMessage(msg *AcceptOrRejectDecisionMessage)
 
 	ResetStartRound()
 	StartRound(gameState GameState) /// To be invoked by GameServer every round (Movement turn) in phase 3

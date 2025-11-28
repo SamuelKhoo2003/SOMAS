@@ -485,6 +485,7 @@ func (serv *GameServer) RunAction() {
 
 	activeCount := len(agentsMap)
 	for _, ag := range agentsMap {
+		ag.SetRoundsRemaining(serv.roundsRemaining)
 		switch ag.GetRoundRole() {
 		case agents.DictatorRole:
 			ag.SetExpectedActionProposals(1)
