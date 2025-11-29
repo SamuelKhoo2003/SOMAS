@@ -31,11 +31,11 @@ type IGameAgent interface {
 	GetLootRule() string
 	SetLootRule(rule string)
 	SetExpectedActionProposals(expected int)
+	SetRoundsRemaining(rounds int)
 	SetVisibleHeroEnergy(energies map[hero.HeroType]int)
 	GetVisibleHeroEnergy() map[hero.HeroType]int
 	SetVisibleHeroPositions(positions map[hero.HeroType]infra.Position)
 	GetVisibleHeroPositions() map[hero.HeroType]infra.Position
-	SetRoundsRemaining(rounds int)
 
 	// Action assignment
 	SetAssignedActions(actions []infra.Action)
@@ -47,11 +47,13 @@ type IGameAgent interface {
 	SetRoundRole(role Role)
 	GetRoundRole() Role
 
+	// Opt-out logic for voting energy spend
+	ShouldParticipate(cost int) bool
+
 	// create messages
 	GetRequestRoundProposalsMessage() *RequestRoundProposalsMessage
 	GetRequestRoundActionMessage(proposedActions []RoundAction) *RequestRoundActionMessage
 	GetReplyConfirmedRoundActionMessage(confirmedAction RoundAction) *ReplyConfirmedRoundActionMessage
-	GetAcceptOrRejectDecisionMessage(accept bool) *AcceptOrRejectDecisionMessage
 
 	// message handlers
 	HandleRequestRoundProposalsMessage(msg *RequestRoundProposalsMessage)

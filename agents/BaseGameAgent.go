@@ -29,6 +29,12 @@ var RoleName = map[Role]string{
 	ControllerRole:       "controller",
 }
 
+var votingRuleEnergyCost = map[string]int{
+	"simple_majority": EnergyCostSimpleVote,
+	"ranked_choice":   EnergyCostBordaVote,
+	"dictatorship":    EnergyCostDictatorChoice,
+}
+
 type BaseGameAgent struct {
 	*agent.BaseAgent[IGameAgent] `json:"-"`
 	hero                         hero.IHero   `json:"-"`
@@ -167,8 +173,12 @@ func (bga *BaseGameAgent) roundActionKey(s RoundAction) string {
 
 func (bga *BaseGameAgent) HandleRequestRoundProposalsMessage(msg *RequestRoundProposalsMessage) {
 	fmt.Printf("%s: Received RequestRoundProposalsMessage for new round.\n", bga.Name)
+
 	// Create proposal for this round (Only proposes for own hero type currently)
 	proposals := bga.getValidProposedActions()
+
+	bga.spendEnergyForRoundVote()
+
 	req := bga.GetRequestRoundActionMessage(proposals)
 
 	bga.BroadcastSynchronousMessage(req)
@@ -442,6 +452,35 @@ func (bga *BaseGameAgent) SpendEnergy(cost int) bool {
 	return bga.hero.SpendEnergy(cost)
 }
 
+func (bga *BaseGameAgent) phase3VoteCost() int {
+	if cost, ok := votingRuleEnergyCost[bga.VotingRules]; ok {
+		return cost
+	}
+	return EnergyCostBordaVote
+}
+
+func (bga *BaseGameAgent) spendEnergyForRoundVote() bool {
+	cost := bga.phase3VoteCost()
+	if bga.Role == DictatorRole {
+		bga.spendEnergyForDictatorDecision("round_vote")
+		return true
+	}
+	participate := bga.defaultShouldParticipate(cost)
+	if bga.Self != nil {
+		participate = bga.Self.ShouldParticipate(cost)
+	}
+	if !participate {
+		fmt.Printf("Agent %s opts out of round vote to conserve energy (need %d, have %d)\n", bga.Name, cost, bga.GetEnergyBalance())
+		return false
+	}
+	if bga.SpendEnergy(cost) {
+		fmt.Printf("Agent %s spent %d energy for round vote (remaining %d)\n", bga.Name, cost, bga.GetEnergyBalance())
+		return true
+	}
+	fmt.Printf("Agent %s: failed to spend %d energy for round vote (remaining %d)\n", bga.Name, cost, bga.GetEnergyBalance())
+	return false
+}
+
 func (bga *BaseGameAgent) GetLootRule() string {
 	return bga.LootRule
 }
@@ -571,7 +610,7 @@ func (bga *BaseGameAgent) StartRound(gameState GameState) {
 		proposal := bga.getValidProposedActions()
 		req := bga.GetRequestRoundActionMessage(proposal)
 
-		// Broadcast the chair's own proposal as well (so it's counted in Borda)
+		bga.spendEnergyForRoundVote()
 		bga.BroadcastSynchronousMessage(req)
 		bga.SendSynchronousMessage(req, bga.GetID())
 
@@ -581,6 +620,7 @@ func (bga *BaseGameAgent) StartRound(gameState GameState) {
 		proposal := bga.getValidProposedActions()
 		req := bga.GetRequestRoundActionMessage(proposal)
 
+		bga.spendEnergyForRoundVote()
 		bga.SendSynchronousMessage(req, bga.GetID())
 		return
 	default:
