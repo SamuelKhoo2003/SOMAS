@@ -32,12 +32,14 @@ const (
 // Only the center-most region starts unlocked. Search tiles unlock other regions.
 // numShops controls how many loot shops to place, each receiving a random loot value in [lootMin, lootMax].
 func CreateEnvironment() *Environment {
+	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+
 	env := &Environment{
-		Layers: []*Mall{NewStartingMall()},
+		Layers: []*Mall{NewStartingMall(rng)},
 	}
 	for layer := range DefaultLayerCount - 1 { // Alteady have one layer, so sub 1
 		lowerMall := env.Layers[layer]
-		env.Layers = append(env.Layers, NewMall(lowerMall))
+		env.Layers = append(env.Layers, NewMall(lowerMall, rng))
 	}
 	return env
 }
@@ -117,7 +119,7 @@ func NewRegion(parentMall *Mall, pos Position, unlocked bool) *Region {
 	return r
 }
 
-func NewMall(lowerMall *Mall) *Mall {
+func NewMall(lowerMall *Mall, rng *rand.Rand) *Mall {
 	m := &Mall{}
 	if lowerMall == nil {
 		return nil
@@ -138,8 +140,6 @@ func NewMall(lowerMall *Mall) *Mall {
 		}
 	}
 
-	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
-
 	m.SetMallExits()
 	m.GenerateSearchTiles(rng)
 	m.GenerateEscalatorPairs(lowerMall, rng)
@@ -150,7 +150,7 @@ func NewMall(lowerMall *Mall) *Mall {
 	return m
 }
 
-func NewStartingMall() *Mall {
+func NewStartingMall(rng *rand.Rand) *Mall {
 	m := &Mall{}
 	m.Layer = 0
 
@@ -168,8 +168,6 @@ func NewStartingMall() *Mall {
 			m.Regions[i][j] = NewRegion(m, regionPos, isStartingRegion)
 		}
 	}
-
-	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 
 	m.SetMallExits()
 	m.GenerateSearchTiles(rng)
