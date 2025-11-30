@@ -371,6 +371,7 @@ func (bca *BaseGameAgent) HandleRequestVoteMessage(msg *RequestVoteMessage) {
 			bca.spendEnergyForDictatorDecision(msg.VoteType)
 
 			winner := bca.Self.DecideDictatorWinner("penalty", msg.VoteOptions)
+			bca.PenaltyRule = msg.VoteOptions[winner]
 			fmt.Printf("Dictator %s: Deciding penalty: %s\n", bca.Name, msg.VoteOptions[winner])
 			confirmMsg := bca.GetReplyVoteMessage("penalty_confirm", winner)
 			bca.BroadcastSynchronousMessage(confirmMsg)
@@ -442,6 +443,7 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 
 				// Determine winning option
 				winner := bca.DecideMajority(msg.VoteType, bca.TeamLeaderPenaltyTally[:])
+				bca.PenaltyRule = bca.TeamLeaderPenaltyOptions[winner]
 
 				fmt.Printf("Controller Leader %s: Penalty decided: %s\n", bca.Name, bca.TeamLeaderPenaltyOptions[winner])
 
@@ -473,6 +475,7 @@ func (bca *BaseGameAgent) HandleReplyVoteMessage(msg *ReplyVoteMessage) {
 			bca.SignalMessagingComplete()
 		case "penalty_confirm":
 			fmt.Printf("Controller %s: Received confirmed penalty: %s\n", bca.Name, bca.TeamLeaderPenaltyOptions[msg.VoteOption])
+			bca.PenaltyRule = bca.TeamLeaderPenaltyOptions[msg.VoteOption]
 			// acknowledge to leader
 			ackMsg := bca.GetAcknowledgeMessage("penalty_acknowledged")
 			bca.SendSynchronousMessage(ackMsg, msg.GetSender())
@@ -521,6 +524,7 @@ func (bca *BaseGameAgent) HandleCustomMessage(msg *CustomMessage) {
 			// If this agent is the elected dictator, change role
 			if electedName == bca.Name {
 				bca.SetRole(DictatorRole)
+				bca.VotingRules = "dictatorship"
 				// The expected number of proposals to be received by a dictator will only be its OWN vote
 				bca.ChairExpectedActionProposals = 1
 				fmt.Printf("%s %s: I am now the Dictator\n", RoleName[bca.Role], bca.Name)
@@ -537,6 +541,7 @@ func (bca *BaseGameAgent) HandleCustomMessage(msg *CustomMessage) {
 				bca.spendEnergyForDictatorDecision("penalty")
 				penaltyWinner := bca.Self.DecideDictatorWinner("penalty", bca.TeamLeaderPenaltyOptions[:])
 				fmt.Printf("Dictator %s: Deciding penalty: %s\n", bca.Name, bca.TeamLeaderPenaltyOptions[penaltyWinner])
+				bca.PenaltyRule = bca.TeamLeaderPenaltyOptions[penaltyWinner]
 				penaltyConfirmMsg := bca.GetReplyVoteMessage("penalty_confirm", penaltyWinner)
 				bca.BroadcastSynchronousMessage(penaltyConfirmMsg)
 			}
@@ -999,6 +1004,7 @@ func (bca *BaseGameAgent) finalizeDictatorElectionBorda() {
 		bca.spendEnergyForDictatorDecision("penalty")
 		penaltyWinner := bca.DecideDictatorWinner("penalty", bca.TeamLeaderPenaltyOptions[:])
 		fmt.Printf("Dictator %s: Deciding penalty: %s\n", bca.Name, bca.TeamLeaderPenaltyOptions[penaltyWinner])
+		bca.PenaltyRule = bca.TeamLeaderPenaltyOptions[penaltyWinner]
 		penaltyConfirmMsg := bca.GetReplyVoteMessage("penalty_confirm", penaltyWinner)
 		bca.BroadcastSynchronousMessage(penaltyConfirmMsg)
 	}
@@ -1054,6 +1060,7 @@ func (bca *BaseGameAgent) finalizePenaltyBorda() {
 	fmt.Printf("Controller Leader %s: Penalty Borda scores: %v\n", bca.Name, bca.TeamLeaderPenaltyBordaScores)
 
 	winner := bca.DecideBordaWinner("penalty", bca.TeamLeaderPenaltyBordaScores)
+	bca.PenaltyRule = bca.TeamLeaderPenaltyOptions[winner]
 
 	fmt.Printf("Controller Leader %s: Penalty decided: %s\n", bca.Name, bca.TeamLeaderPenaltyOptions[winner])
 

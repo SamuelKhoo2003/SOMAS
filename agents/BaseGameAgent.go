@@ -57,6 +57,7 @@ type BaseGameAgent struct {
 	// For phase 1 and 2
 	VotingRules string `json:"-"`
 	LootRule    string `json:"-"`
+	PenaltyRule string `json:"-"`
 
 	ChairCountMap         map[string]int `json:"-"`
 	ChairCountVoteReplies int            `json:"-"`
@@ -99,6 +100,11 @@ type BaseGameAgent struct {
 	ChairPhase3Ready             bool                   `json:"-"`
 
 	IsControllerOfLastAction bool `json:"-"`
+
+	// Penalty tracking
+	SkippedAgent     uuid.UUID         `json:"-"`
+	StrikeCount      map[uuid.UUID]int `json:"-"`
+	StrikedOutAgents []uuid.UUID       `json:"-"`
 
 	// DO NOT ACCESS THESE FIELDS DIRECTLY IN YOUR STRATEGY, USE THEIR HELPER FUNCTIONS
 	previousRoundAgentProposals       map[string][]RoundAction `json:"-"`
@@ -216,35 +222,51 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 		bga.ChairActionByKey = make(map[string]RoundAction)
 	}
 
-	// === NEW: different behaviour depending on voting rule ===
-	switch bga.VotingRules {
-	case "simple_majority":
-		// Each agent's TOP choice (index 0) counts as 1 vote.
-		if len(msg.ProposedRoundActions) > 0 {
-			top := msg.ProposedRoundActions[0]
-			key := bga.roundActionKey(top)
-
-			// Count one vote for this action
-			bga.ChairActionScoreMap[key] += 1
-
-			// Remember the actual RoundAction for this key
-			if _, exists := bga.ChairActionByKey[key]; !exists {
-				bga.ChairActionByKey[key] = top
-			}
+	// Check if proposer is banned from voting
+	skip := false
+	for _, bannedUUID := range bga.StrikedOutAgents {
+		if bannedUUID == msg.GetSender() {
+			skip = true
+			fmt.Printf("Chair %s: Ignoring proposals from banned agent %s.\n", bga.Name, bga.agentUUIDtoName[msg.GetSender()])
 		}
+	}
+	if msg.GetSender() == bga.SkippedAgent {
+		skip = true
+		fmt.Printf("Chair %s: Ignoring proposals from agent %s who is skipped this round.\n", bga.Name, bga.agentUUIDtoName[msg.GetSender()])
+		bga.SkippedAgent = uuid.Nil // reset skip after use
+	}
 
-	default:
-		// Ranked/Borda scoring (existing behaviour)
-		n := len(msg.ProposedRoundActions)
-		for i, action := range msg.ProposedRoundActions {
-			key := bga.roundActionKey(action)
+	if !skip {
+		// === NEW: different behaviour depending on voting rule ===
+		switch bga.VotingRules {
+		case "simple_majority":
+			// Each agent's TOP choice (index 0) counts as 1 vote.
+			if len(msg.ProposedRoundActions) > 0 {
+				top := msg.ProposedRoundActions[0]
+				key := bga.roundActionKey(top)
 
-			// Borda: top gets n points, second gets n-1, etc.
-			bga.ChairActionScoreMap[key] += (n - i)
+				// Count one vote for this action
+				bga.ChairActionScoreMap[key] += 1
 
-			// Store representative action for this key
-			if _, exists := bga.ChairActionByKey[key]; !exists {
-				bga.ChairActionByKey[key] = action
+				// Remember the actual RoundAction for this key
+				if _, exists := bga.ChairActionByKey[key]; !exists {
+					bga.ChairActionByKey[key] = top
+				}
+			}
+
+		default:
+			// Ranked/Borda scoring (existing behaviour)
+			n := len(msg.ProposedRoundActions)
+			for i, action := range msg.ProposedRoundActions {
+				key := bga.roundActionKey(action)
+
+				// Borda: top gets n points, second gets n-1, etc.
+				bga.ChairActionScoreMap[key] += (n - i)
+
+				// Store representative action for this key
+				if _, exists := bga.ChairActionByKey[key]; !exists {
+					bga.ChairActionByKey[key] = action
+				}
 			}
 		}
 	}
@@ -361,10 +383,33 @@ func (bga *BaseGameAgent) HandleReplyConfirmedRoundActionMessage(msg *ReplyConfi
 }
 
 func (bga *BaseGameAgent) HandleAcceptOrRejectDecisionMessage(msg *AcceptOrRejectDecisionMessage) {
-	// Get name from sender UUID
 	bga.WhomControlsLastConfirmedAction = bga.agentUUIDtoName[msg.GetSender()]
-	if msg.Accept {
-		bga.LastConfirmedActionAccepted = true
+	bga.LastConfirmedActionAccepted = msg.Accept
+
+	// Chair tracks who accepted/rejected
+	if (bga.Role == ControllerLeaderRole && bga.VotingRules != "dictatorship") || (bga.Role == DictatorRole && bga.VotingRules == "dictatorship") {
+		if msg.Accept {
+			fmt.Printf("Chair %s: Agent %s ACCEPTED the last confirmed action.\n", bga.Name, bga.WhomControlsLastConfirmedAction)
+		} else {
+			// Track depending on decided penalty rule
+			if bga.PenaltyRule == "skip_next_vote" {
+				fmt.Printf("Chair %s: Agent %s REJECTED the last confirmed action. They will SKIP their next vote.\n", bga.Name, bga.WhomControlsLastConfirmedAction)
+				// Mark agent to skip next vote
+				bga.SkippedAgent = msg.GetSender()
+			} else if bga.PenaltyRule == "three_strikes_ban" {
+				// Add to count of strikes
+				if bga.StrikeCount[msg.GetSender()] == 2 {
+					fmt.Printf("Chair %s: Agent %s REJECTED the last confirmed action. They have 3 STRIKES and are BANNED from voting for the rest of the game.\n", bga.Name, bga.WhomControlsLastConfirmedAction)
+					bga.StrikedOutAgents = append(bga.StrikedOutAgents, msg.GetSender())
+				} else {
+					bga.StrikeCount[msg.GetSender()]++
+					fmt.Printf("Chair %s: Agent %s REJECTED the last confirmed action. They have %d STRIKE(S).\n", bga.Name, bga.WhomControlsLastConfirmedAction, bga.StrikeCount[msg.GetSender()])
+				}
+			} else if bga.PenaltyRule == "lose_10percent_loot" {
+				// They will lose energy
+				fmt.Printf("Chair %s: Agent %s REJECTED the last confirmed action. They will LOSE 10 energy.\n", bga.Name, bga.WhomControlsLastConfirmedAction)
+			}
+		}
 	} else {
 		bga.LastConfirmedActionAccepted = false
 	}
@@ -573,6 +618,10 @@ func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name stri
 
 		previousRoundAgentProposals:       nil,
 		privateCurrentRoundAgentProposals: nil,
+
+		SkippedAgent:     uuid.Nil,
+		StrikeCount:      make(map[uuid.UUID]int),
+		StrikedOutAgents: []uuid.UUID{},
 	}
 }
 
@@ -654,10 +703,16 @@ func (bga *BaseGameAgent) GetChairPhase3Ready() bool {
 }
 
 // This needs overriding by UserGameAgent to implement strategy
-// Default implementation always accepts winning action
+// Default implementation is 50/50 random accept/reject
 // This will only be called when the agent is the controller of the winning action
 func (bga *BaseGameAgent) AcceptOrRejectWinningAction(winningAction RoundAction) bool {
-	return true
+	// Dictator always accepts
+	if bga.Role == DictatorRole {
+		return true
+	} else {
+		// Random 50/50
+		return rand.Intn(2) == 0
+	}
 }
 
 // PerformProposedAction is only called by the SERVER.
@@ -687,6 +742,35 @@ func (bga *BaseGameAgent) PerformProposedAction() (RoundAction, bool) {
 	}
 	fmt.Printf("%s: Server asked me to perform winning action; I REFUSE.\n", bga.Name)
 	bga.BroadcastSynchronousMessage(acknowledgeMsg)
+	// Lose energy
+	if bga.PenaltyRule == "lose_10percent_loot" {
+		bga.SpendEnergy(10)
+		fmt.Printf("%s: I lost 10 energy due to rejecting the last confirmed action. New energy: %d\n", bga.Name, bga.GetEnergyBalance())
+	}
+
+	// If chair, keep track of your own penalty
+	if (bga.Role == ControllerLeaderRole && bga.VotingRules != "dictatorship") || (bga.Role == DictatorRole && bga.VotingRules == "dictatorship") {
+		if !accept {
+			// Track depending on decided penalty rule
+			if bga.PenaltyRule == "skip_next_vote" {
+				fmt.Printf("Chair %s: I REJECTED the last confirmed action. I will SKIP my next vote.\n", bga.Name)
+				// Mark self to skip next vote
+				bga.SkippedAgent = bga.GetID()
+			} else if bga.PenaltyRule == "three_strikes_ban" {
+				// Add to count of strikes
+				bga.StrikeCount[bga.GetID()]++
+				if bga.StrikeCount[bga.GetID()] >= 3 {
+					fmt.Printf("Chair %s: I REJECTED the last confirmed action. I have 3 STRIKES and am BANNED from voting for the rest of the game.\n", bga.Name)
+					bga.StrikedOutAgents = append(bga.StrikedOutAgents, bga.GetID())
+				} else {
+					fmt.Printf("Chair %s: I REJECTED the last confirmed action. I have %d STRIKE(S).\n", bga.Name, bga.StrikeCount[bga.GetID()])
+				}
+			} else if bga.PenaltyRule == "lose_10percent_loot" {
+				fmt.Printf("Chair %s: I REJECTED the last confirmed action. I will LOSE 10 energy.\n", bga.Name)
+			}
+		}
+	}
+
 	return RoundAction{}, false
 }
 
