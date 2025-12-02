@@ -113,7 +113,18 @@ type IGameAgent interface {
 	AcceptOrRejectWinningAction(winningAction RoundAction) bool
 }
 
+// TileStatusView summarises the visible state of key tiles so agents can quickly reason about remaining resources.
+type TileStatusView struct {
+	UnlootedShops       []*infra.Tile
+	LootedShops         []*infra.Tile
+	UnusedTimeTiles     []*infra.Tile
+	UsedTimeTiles       []*infra.Tile
+	SearchableTiles     []*infra.Tile
+	UnlockedSearchTiles []*infra.Tile
+}
+
 type GameState struct {
 	Environment    infra.Environment
 	AgentToHeroMap map[string]hero.IHero
+	Tiles          TileStatusView
 }

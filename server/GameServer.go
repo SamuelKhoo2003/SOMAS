@@ -498,9 +498,21 @@ func (serv *GameServer) RunAction() {
 		ag.ResetStartRound()
 	}
 
+	unlootedShops, lootedShops := serv.env.UnlockedShopTiles()
+	unusedTimeTiles, usedTimeTiles := serv.env.UnlockedTimeTiles()
+	searchableTiles, unlockedSearchTiles := serv.env.SearchTilesByStatus()
+
 	var newGameState agents.GameState = agents.GameState{
 		Environment:    *serv.env,
 		AgentToHeroMap: serv.getAgentToHeroMap(),
+		Tiles: agents.TileStatusView{
+			UnlootedShops:       unlootedShops,
+			LootedShops:         lootedShops,
+			UnusedTimeTiles:     unusedTimeTiles,
+			UsedTimeTiles:       usedTimeTiles,
+			SearchableTiles:     searchableTiles,
+			UnlockedSearchTiles: unlockedSearchTiles,
+		},
 	}
 	for _, ag := range agentsMap {
 		ag.StartRound(newGameState)

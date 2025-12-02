@@ -109,11 +109,6 @@ type BaseGameAgent struct {
 	// DO NOT ACCESS THESE FIELDS DIRECTLY IN YOUR STRATEGY, USE THEIR HELPER FUNCTIONS
 	previousRoundAgentProposals       map[string][]RoundAction `json:"-"`
 	privateCurrentRoundAgentProposals map[string][]RoundAction `json:"-"`
-	// Memory and strategy
-	KnownExits []*infra.Tile `json:"-"` // Known exit positions
-	KnownShops []*infra.Tile `json:"-"` // Known shop positions (all shops)
-	TargetExit *infra.Tile   `json:"-"` // Current target exit
-	TargetShop *infra.Tile   `json:"-"` // Current target shop (if energy low)
 
 	LastConfirmedAction             *RoundAction `json:"-"` // Needed for Phase 3 confirm action
 	LastConfirmedActionAccepted     bool         `json:"-"` // whether the agent accepted the last confirmed action

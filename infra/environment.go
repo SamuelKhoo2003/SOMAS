@@ -231,6 +231,7 @@ func (m *Mall) GenerateSearchTiles(rng *rand.Rand) {
 	}
 
 	max := RegionSize - 1
+	seen := make(map[*Tile]struct{})
 
 	for y, row := range m.Regions {
 		for x, region := range row {
@@ -260,6 +261,11 @@ func (m *Mall) GenerateSearchTiles(rng *rand.Rand) {
 					}
 				}
 				tile.ConvertSearchTile(neighbor)
+				// Track search tiles for easy filtering later
+				if _, exists := seen[tile]; !exists {
+					m.SearchTiles = append(m.SearchTiles, tile)
+					seen[tile] = struct{}{}
+				}
 			}
 		}
 	}
@@ -427,4 +433,64 @@ func (mall *Mall) CentreFourSpawnTiles() []*Tile {
 func (env *Environment) GetSpawnTiles() []*Tile {
 	mall := env.Layers[0]
 	return mall.CentreFourSpawnTiles()
+}
+
+// UnlockedShopTiles returns shop tiles in unlocked regions split by whether they still hold loot.
+func (env *Environment) UnlockedShopTiles() (unlooted []*Tile, looted []*Tile) {
+	for _, mall := range env.Layers {
+		if mall == nil {
+			continue
+		}
+		for _, tile := range mall.ShopTiles {
+			if tile == nil || !tile.ParentRegion.Unlocked {
+				continue
+			}
+			if tile.LootValue > 0 {
+				unlooted = append(unlooted, tile)
+			} else {
+				looted = append(looted, tile)
+			}
+		}
+	}
+	return
+}
+
+// UnlockedTimeTiles returns time tiles in unlocked regions grouped by whether they have been used.
+func (env *Environment) UnlockedTimeTiles() (unused []*Tile, used []*Tile) {
+	for _, mall := range env.Layers {
+		if mall == nil {
+			continue
+		}
+		for _, tile := range mall.TimeTiles {
+			if tile == nil || !tile.ParentRegion.Unlocked {
+				continue
+			}
+			if tile.LootValue > 0 {
+				unused = append(unused, tile)
+			} else {
+				used = append(used, tile)
+			}
+		}
+	}
+	return
+}
+
+// SearchTilesByStatus returns search tiles in unlocked regions split by whether their linked region is still locked.
+func (env *Environment) SearchTilesByStatus() (searchable []*Tile, alreadyUnlocked []*Tile) {
+	for _, mall := range env.Layers {
+		if mall == nil {
+			continue
+		}
+		for _, tile := range mall.SearchTiles {
+			if tile == nil || !tile.ParentRegion.Unlocked {
+				continue
+			}
+			if tile.SearchLink == nil || tile.SearchLink.Unlocked {
+				alreadyUnlocked = append(alreadyUnlocked, tile)
+			} else {
+				searchable = append(searchable, tile)
+			}
+		}
+	}
+	return
 }

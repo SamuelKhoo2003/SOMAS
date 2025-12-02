@@ -15,6 +15,8 @@ type JSONTile struct {
 	UnderlyingType string `json:"underlyingType,omitempty"` // Underlying tile type when hero is present
 	LootValue      int    `json:"lootValue,omitempty"`
 	Looted         bool   `json:"looted,omitempty"`
+	TimeUsed       bool   `json:"timeUsed,omitempty"`
+	SearchUnlocked bool   `json:"searchUnlocked,omitempty"`
 	Locked         bool   `json:"locked"`
 
 	// Escalator metadata (optional)
@@ -70,6 +72,9 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 				pos := infra.Position{X: x, Y: y}
 				tile := m.GetTile(pos)
 				locked := !tile.ParentRegion.Unlocked
+				lootedShop := tile.Type == infra.LootShopTile && tile.LootValue == 0
+				timeUsed := tile.Type == infra.TimeTile && tile.LootValue == 0
+				searchUnlocked := tile.Type == infra.SearchTile && tile.SearchLink != nil && tile.SearchLink.Unlocked
 
 				if hero, ok := gridLookup[pos]; ok {
 					heroChar := []rune(hero.GetName())[0]
@@ -78,15 +83,19 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 						Name:           string(heroChar),
 						UnderlyingType: infra.TileTypeName[tile.Type],
 						LootValue:      tile.LootValue,
-						Looted:         tile.LootValue == 0,
+						Looted:         lootedShop,
+						TimeUsed:       timeUsed,
+						SearchUnlocked: searchUnlocked,
 						Locked:         locked,
 					}
 				} else {
 					jt := JSONTile{
-						Type:      infra.TileTypeName[tile.Type],
-						LootValue: tile.LootValue,
-						Looted:    tile.LootValue == 0,
-						Locked:    locked,
+						Type:           infra.TileTypeName[tile.Type],
+						LootValue:      tile.LootValue,
+						Looted:         lootedShop,
+						TimeUsed:       timeUsed,
+						SearchUnlocked: searchUnlocked,
+						Locked:         locked,
 					}
 
 					// If this is an escalator, include direction and destination for viewer

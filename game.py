@@ -68,6 +68,23 @@ for name in ["dwarf", "elf", "troll", "orc"]:
 LOCKED_OVERLAY = pygame.Surface((CELL_SIZE, CELL_SIZE), pygame.SRCALPHA)
 LOCKED_OVERLAY.fill((0, 0, 0, 200))  # RGBA: black with alpha (0-255)
 
+DIM_TILE_IMAGES = {}
+
+
+def get_dimmed_texture(texture_key):
+    """Return a cached darkened copy of a tile texture to show it has been used/looted."""
+    if texture_key in DIM_TILE_IMAGES:
+        return DIM_TILE_IMAGES[texture_key]
+    base = TILE_IMAGES.get(texture_key)
+    if not base:
+        return None
+    dim = base.copy()
+    shade = pygame.Surface(dim.get_size(), pygame.SRCALPHA)
+    shade.fill((0, 0, 0, 200))  # multiply to desaturate towards black
+    dim.blit(shade, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    DIM_TILE_IMAGES[texture_key] = dim
+    return dim
+
 # Easy-access floor image
 floor_image = TILE_IMAGES["floor"]
 
@@ -221,20 +238,29 @@ while running:
         for x, tile in enumerate(row):
             rect = pygame.Rect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE)
             pos = (x * CELL_SIZE, y * CELL_SIZE)
+            tile_type = tile.get("type", "empty")
+            base_type = tile_type if tile_type != "hero" else tile.get("underlyingType", "empty")
+            looted = tile.get("looted", False)
+            time_used = tile.get("timeUsed", False)
+            search_unlocked = tile.get("searchUnlocked", False)
+            locked = tile.get("locked", False)
 
             # --- Base floor ---
             screen.blit(floor_image, pos)
 
             # --- Tile texture ---
-            tile_type = tile.get("type", "empty")
-            if tile_type not in ["floor", "hero", "escalator"]:
-                texture_key = TILE_MAP.get(tile_type, "floor")
+            if base_type not in ["floor", "escalator"]:
+                texture_key = TILE_MAP.get(base_type, "floor")
                 img = TILE_IMAGES.get(texture_key)
+                if (base_type == "shop" and looted) or (base_type == "time" and time_used) or (base_type == "search" and search_unlocked):
+                    dimmed = get_dimmed_texture(texture_key)
+                    if dimmed:
+                        img = dimmed
                 if img:
                     screen.blit(img, pos)
 
             # -- Escalator Rendering
-            if tile_type == "escalator":
+            if base_type == "escalator":
                 # Use escalator direction metadata if present
                 dir_val = tile.get("escalatorDir", 0)
                 if dir_val >= 0:
@@ -246,10 +272,9 @@ while running:
 
             # --- Loot value text (for shops and time tiles) ---
             loot_value = tile.get("lootValue", 0)
-            tile_type = tile.get("type", "empty")
             if loot_value > 0:
                 # Different colors for different tile types
-                if tile_type == "time":
+                if base_type == "time":
                     text_color = (0, 255, 255)  # Cyan for time tiles
                 else:
                     text_color = (255, 255, 0)  # Yellow for shop tiles
@@ -259,12 +284,6 @@ while running:
 
             # --- Hero rendering ---
             if tile_type == "hero":
-                underlying_type = tile.get("underlyingType", "empty")
-                if underlying_type != "floor":
-                    texture_key = TILE_MAP.get(underlying_type, "floor")
-                    img = TILE_IMAGES.get(texture_key)
-                    if img:
-                        screen.blit(img, pos)
                 hero_char = tile.get("name", "?")
                 hero_img = HERO_IMAGES.get(hero_char.upper())
                 if hero_img:
@@ -277,7 +296,7 @@ while running:
                             selected_hero = hero
 
             # --- Locked overlay ---
-            if tile.get("locked", False):  # now uses separate field
+            if locked:  # now uses separate field
                 screen.blit(LOCKED_OVERLAY, pos)
 
             # --- Tile border ---
