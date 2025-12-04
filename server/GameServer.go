@@ -37,6 +37,7 @@ type GameServer struct {
 	energyToLootRate  int
 	iterationForfeit  bool
 	gamesPerIteration int
+	noActionStreak    int // consecutive rounds with no executed action
 }
 
 // RunTurn now represents a full game inside an iteration.
@@ -89,7 +90,19 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 			fmt.Printf("Rounds remaining: %d\n", serv.roundsRemaining)
 		}
 		// Tell agents its the start of a round and allow them to decide on an action
-		serv.runRound()
+		actionOccurred := serv.runRound()
+
+		if !actionOccurred {
+			serv.noActionStreak++
+			fmt.Printf("Server: No action executed this round (streak %d/5).\n", serv.noActionStreak)
+			if serv.noActionStreak >= 5 {
+				fmt.Println("\n=== GAME OVER: No actions executed for 5 consecutive rounds. ===")
+				gameLost = true
+				break
+			}
+		} else {
+			serv.noActionStreak = 0
+		}
 
 		// Decrement timer after the round completes
 		if serv.timerActive {
@@ -111,6 +124,7 @@ func (serv *GameServer) PrepareNewGame(iterationIdx, gameIdx int) {
 	fmt.Printf("Preparing game %d for iteration %d...\n", gameIdx, iterationIdx)
 	serv.RegenerateMall()
 	serv.ResetHeroesForNewGame()
+	serv.noActionStreak = 0
 	// Initialize timer for the new game
 	serv.roundsRemaining = infra.DefaultTimerRounds
 	serv.timerActive = true
@@ -205,10 +219,10 @@ func (serv *GameServer) ActiveAgents() []agents.IGameAgent {
 }
 
 // This function executes Phase 3 of a iteration, where each call of runRound happens at
-func (serv *GameServer) runRound() {
+func (serv *GameServer) runRound() bool {
 
 	serv.UpdateAgentValidActions()
-	serv.RunAction()
+	actionExecuted := serv.RunAction()
 
 	// Check for loot shop interactions
 	serv.CheckLootShopInteractions()
@@ -218,6 +232,8 @@ func (serv *GameServer) runRound() {
 
 	fmt.Println("===GRID===:")
 	serv.PrintGrid()
+
+	return actionExecuted
 }
 
 // UpdateAgentValidActions refreshes each agent's valid action map for the round.
@@ -478,7 +494,8 @@ func (serv *GameServer) getAgentToHeroMap() map[string]hero.IHero {
 }
 
 // RunAction coordinates the team decision phase and executes the agreed action immediately.
-func (serv *GameServer) RunAction() {
+// Returns true if an action was executed successfully.
+func (serv *GameServer) RunAction() bool {
 	agentsMap := serv.GetPlayingAgentsMap()
 
 	fmt.Printf("=== STARTED ACTION TURN (ROUND) ===\n")
@@ -548,7 +565,7 @@ func (serv *GameServer) RunAction() {
 	if !accepted {
 		fmt.Println("Server: no agent accepted the winning action; no action this round.")
 		fmt.Printf("=== ACTION TURN (ROUND) COMPLETE ===\n")
-		return
+		return false
 	}
 
 	fmt.Printf("Server: agent %v accepted winning action: Action=%v, Hero=%v\n",
@@ -563,14 +580,17 @@ func (serv *GameServer) RunAction() {
 			infra.ActionName[winningAction.Action],
 		)
 		fmt.Printf("=== ACTION TURN (ROUND) COMPLETE ===\n")
-		return
+		return false
 	}
 
 	if !serv.executeWinningAction(winningAction) {
 		fmt.Println("Server: winning action could not be executed.")
+		fmt.Printf("=== ACTION TURN (ROUND) COMPLETE ===\n")
+		return false
 	}
 
 	fmt.Printf("=== ACTION TURN (ROUND) COMPLETE ===\n")
+	return true
 }
 
 func (serv *GameServer) agentControlsAction(agent agents.IGameAgent, action infra.Action) bool {
