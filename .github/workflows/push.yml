@@ -2,9 +2,13 @@ name: GoLang and Python Check
 
 on:
   push:
-    branches: [ master ]
+    branches:
+      - master
+      - master/**
   pull_request:
-    branches: [ master ]
+    branches:
+      - master
+      - master/**
 
 jobs:
   no-merge-commits:
