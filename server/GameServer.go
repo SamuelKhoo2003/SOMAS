@@ -539,8 +539,13 @@ func (serv *GameServer) RunAction() bool {
 			UnlockedSearchTiles: unlockedSearchTiles,
 		},
 	}
+
 	for _, ag := range agentsMap {
-		ag.StartRound(newGameState)
+		ag.SetGameState(newGameState)
+	}
+
+	for _, ag := range agentsMap {
+		ag.StartRound()
 	}
 
 	for _, ag := range agentsMap {

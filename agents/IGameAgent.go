@@ -20,6 +20,7 @@ type IGameAgent interface {
 
 	// GameState
 	GetGameState() GameState
+	SetGameState(gameState GameState)
 	StartOfIteration()
 	EndOfIteration()
 	StartOfRound()
@@ -66,7 +67,7 @@ type IGameAgent interface {
 	HandleAcceptOrRejectDecisionMessage(msg *AcceptOrRejectDecisionMessage)
 
 	ResetStartRound()
-	StartRound(gameState GameState) /// To be invoked by GameServer every round (Movement turn) in phase 3
+	StartRound() /// To be invoked by GameServer every round (Movement turn) in phase 3
 	GetVotingRules() string
 	GetChairPhase3Ready() bool
 

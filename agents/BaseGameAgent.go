@@ -646,8 +646,7 @@ func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name stri
 }
 
 // SERVER INVOKES THIS EVERY ROUND, PASSES GAME STATE IN HERE SO AGENTS CAN DECIDE
-func (bga *BaseGameAgent) StartRound(gameState GameState) {
-	bga.gameState = gameState
+func (bga *BaseGameAgent) StartRound() {
 
 	if bga.hero == nil || bga.hero.HasExited() {
 		// Do nothing if inactive; chair/dictator shouldn't block the server loop
@@ -902,6 +901,10 @@ func (bga *BaseGameAgent) SetPreviousRoundVotes(votes map[string][]RoundAction) 
 
 func (bga *BaseGameAgent) GetGameState() GameState {
 	return bga.gameState
+}
+
+func (bga *BaseGameAgent) SetGameState(gameState GameState) {
+	bga.gameState = gameState
 }
 
 func (bga *BaseGameAgent) getValidProposedActions() []RoundAction {
