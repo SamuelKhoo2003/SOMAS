@@ -109,7 +109,7 @@ type BaseGameAgent struct {
 	WhomControlsLastConfirmedAction string       `json:"-"` // name of agent who has control over the last confirmed action
 
 	RoundsRemaining int                  `json:"-"` // Timer: number of rounds remaining
-	agentUUIDtoName map[uuid.UUID]string `json:"-"` // map of agent UUIDs to names
+	AgentUUIDtoName map[uuid.UUID]string `json:"-"` // map of agent UUIDs to names
 }
 
 func (bga *BaseGameAgent) SetSelf(self IGameAgent) {
@@ -192,7 +192,7 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 	}
 
 	// Debug print all proposal actions rankings
-	fmt.Printf("Agent %s: Proposed Actions (ranked):\n", bga.agentUUIDtoName[msg.GetSender()])
+	fmt.Printf("Agent %s: Proposed Actions (ranked):\n", bga.AgentUUIDtoName[msg.GetSender()])
 	for i, action := range msg.ProposedRoundActions {
 		fmt.Printf("  #%d -> Action=%v, Hero=%v\n",
 			i+1,
@@ -204,7 +204,7 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 		bga.privateCurrentRoundAgentProposals = make(map[string][]RoundAction)
 	}
 
-	proposerName := bga.agentUUIDtoName[msg.GetSender()]
+	proposerName := bga.AgentUUIDtoName[msg.GetSender()]
 
 	bga.privateCurrentRoundAgentProposals[proposerName] = msg.ProposedRoundActions
 
@@ -221,12 +221,12 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 	for _, bannedUUID := range bga.StrikedOutAgents {
 		if bannedUUID == msg.GetSender() {
 			skip = true
-			fmt.Printf("Chair %s: Ignoring proposals from banned agent %s.\n", bga.Name, bga.agentUUIDtoName[msg.GetSender()])
+			fmt.Printf("Chair %s: Ignoring proposals from banned agent %s.\n", bga.Name, bga.AgentUUIDtoName[msg.GetSender()])
 		}
 	}
 	if msg.GetSender() == bga.SkippedAgent {
 		skip = true
-		fmt.Printf("Chair %s: Ignoring proposals from agent %s who is skipped this round.\n", bga.Name, bga.agentUUIDtoName[msg.GetSender()])
+		fmt.Printf("Chair %s: Ignoring proposals from agent %s who is skipped this round.\n", bga.Name, bga.AgentUUIDtoName[msg.GetSender()])
 		bga.SkippedAgent = uuid.Nil // reset skip after use
 	}
 
@@ -382,7 +382,7 @@ func (bga *BaseGameAgent) HandleReplyConfirmedRoundActionMessage(msg *ReplyConfi
 }
 
 func (bga *BaseGameAgent) HandleAcceptOrRejectDecisionMessage(msg *AcceptOrRejectDecisionMessage) {
-	bga.WhomControlsLastConfirmedAction = bga.agentUUIDtoName[msg.GetSender()]
+	bga.WhomControlsLastConfirmedAction = bga.AgentUUIDtoName[msg.GetSender()]
 	bga.LastConfirmedActionAccepted = msg.Accept
 
 	// Chair tracks who accepted/rejected
@@ -558,7 +558,7 @@ func (bga *BaseGameAgent) GetVisibleHeroPositions() map[hero.HeroType]infra.Posi
 }
 
 func (bga *BaseGameAgent) SetAgentUUIDtoNameMap(agentUUIDtoName map[uuid.UUID]string) {
-	bga.agentUUIDtoName = agentUUIDtoName
+	bga.AgentUUIDtoName = agentUUIDtoName
 }
 
 // constructor for BaseGameAgent
