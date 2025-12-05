@@ -220,6 +220,9 @@ func (serv *GameServer) ActiveAgents() []agents.IGameAgent {
 
 // This function executes Phase 3 of a iteration, where each call of runRound happens at
 func (serv *GameServer) runRound() bool {
+	for _, ag := range serv.GetPlayingAgentsMap() {
+		ag.StartOfRound()
+	}
 
 	serv.UpdateAgentValidActions()
 	actionExecuted := serv.RunAction()
@@ -375,6 +378,7 @@ func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 	// start phase 2 for all agents
 	for _, ag := range serv.GetPlayingAgentsMap() {
 		ag.StartPhase2()
+		ag.StartOfIteration()
 	}
 
 	// Reset heroes
@@ -405,12 +409,16 @@ func (serv *GameServer) RunEndOfTurn() {
 		if ag.GetID() != uuid {
 			ag.SetPreviousRoundVotes(previousRoundVotes)
 		}
+		ag.EndOfRound()
 	}
 	fmt.Print("\n====================[ ROUND OVER ]====================\n")
 }
 
 // just implement GameRunner
 func (serv *GameServer) RunEndOfIteration(int) {
+	for _, ag := range serv.GetPlayingAgentsMap() {
+		ag.EndOfIteration()
+	}
 	fmt.Print("\n====================[ ITERATION OVER ]====================\n")
 }
 
@@ -1331,6 +1339,7 @@ func (serv *GameServer) GetPlayingAgentsMap() map[uuid.UUID]agents.IGameAgent {
 }
 
 func (serv *GameServer) setPlayingAgents(playingAgents []string) {
+
 	setAgentsPlaying := make(map[string]struct{})
 	for _, name := range playingAgents {
 		setAgentsPlaying[name] = struct{}{}

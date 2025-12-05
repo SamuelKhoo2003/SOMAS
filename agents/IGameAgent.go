@@ -20,6 +20,10 @@ type IGameAgent interface {
 
 	// GameState
 	GetGameState() GameState
+	StartOfIteration()
+	EndOfIteration()
+	StartOfRound()
+	EndOfRound()
 
 	// Economy
 	GetLootBalance() int

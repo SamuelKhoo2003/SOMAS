@@ -871,3 +871,9 @@ func (bga *BaseGameAgent) getValidProposedActions() []RoundAction {
 
 	return filteredProposals
 }
+
+// Scheduler functions
+func (bga *BaseGameAgent) StartOfIteration() {}
+func (bga *BaseGameAgent) EndOfIteration()   {}
+func (bga *BaseGameAgent) StartOfRound()     {}
+func (bga *BaseGameAgent) EndOfRound()       {}
