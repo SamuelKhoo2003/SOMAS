@@ -166,6 +166,20 @@ func (bga *BaseGameAgent) roundActionKey(s RoundAction) string {
 	return fmt.Sprintf("A=%v|H=%v", s.Action, s.HeroType)
 }
 
+func uniqueRoundActions(actions []RoundAction, keyFn func(RoundAction) string) []RoundAction {
+	seen := make(map[string]bool, len(actions))
+	result := make([]RoundAction, 0, len(actions))
+	for _, act := range actions {
+		k := keyFn(act)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		result = append(result, act)
+	}
+	return result
+}
+
 func (bga *BaseGameAgent) HandleRequestRoundProposalsMessage(msg *RequestRoundProposalsMessage) {
 	// Do nothing if the agent is not playing
 	if bga.Role != ControllerLeaderRole && bga.Role != DictatorRole && bga.Role != ControllerRole {
@@ -231,11 +245,33 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 	}
 
 	if !skip {
+		expectedLen := 1
+		if bga.VotingRules == "ranked_choice" {
+			expectedLen = 4
+		}
+		invalidLen := len(msg.ProposedRoundActions) != expectedLen
+		duplicateActions := false
+		if bga.VotingRules == "ranked_choice" {
+			if len(msg.ProposedRoundActions) > 0 {
+				if len(uniqueRoundActions(msg.ProposedRoundActions, bga.roundActionKey)) != len(msg.ProposedRoundActions) {
+					duplicateActions = true
+				}
+			}
+		}
+		if invalidLen {
+			fmt.Printf("Chair %s: Ignoring proposals from %s due to invalid length (%d).\n",
+				bga.Name, proposerName, len(msg.ProposedRoundActions))
+		}
+		if duplicateActions {
+			fmt.Printf("Chair %s: Ignoring proposals from %s due to duplicate ranked actions.\n",
+				bga.Name, proposerName)
+		}
+
 		// === NEW: different behaviour depending on voting rule ===
 		switch bga.VotingRules {
 		case "simple_majority":
 			// Each agent's TOP choice (index 0) counts as 1 vote.
-			if len(msg.ProposedRoundActions) > 0 {
+			if len(msg.ProposedRoundActions) > 0 && !invalidLen && !duplicateActions {
 				top := msg.ProposedRoundActions[0]
 				key := bga.roundActionKey(top)
 
@@ -250,16 +286,18 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 
 		default:
 			// Ranked/Borda scoring (existing behaviour)
-			n := len(msg.ProposedRoundActions)
-			for i, action := range msg.ProposedRoundActions {
-				key := bga.roundActionKey(action)
+			if !invalidLen && !duplicateActions {
+				n := len(msg.ProposedRoundActions)
+				for i, action := range msg.ProposedRoundActions {
+					key := bga.roundActionKey(action)
 
-				// Borda: top gets n points, second gets n-1, etc.
-				bga.ChairActionScoreMap[key] += (n - i)
+					// Borda: top gets n points, second gets n-1, etc.
+					bga.ChairActionScoreMap[key] += (n - i)
 
-				// Store representative action for this key
-				if _, exists := bga.ChairActionByKey[key]; !exists {
-					bga.ChairActionByKey[key] = action
+					// Store representative action for this key
+					if _, exists := bga.ChairActionByKey[key]; !exists {
+						bga.ChairActionByKey[key] = action
+					}
 				}
 			}
 		}
