@@ -14,6 +14,15 @@ func GetAllGroupGameAgents(funcs agent.IExposedServerFunctions[agents.IGameAgent
 		&Group3Agent{
 			BaseGameAgent: agents.GetBaseGameAgent(funcs, "Group3Agent1"),
 		},
+		&Group3Agent{
+			BaseGameAgent: agents.GetBaseGameAgent(funcs, "Group3Agent2"),
+		},
+		&Group3Agent{
+			BaseGameAgent: agents.GetBaseGameAgent(funcs, "Group3Agent3"),
+		},
+		&Group3Agent{
+			BaseGameAgent: agents.GetBaseGameAgent(funcs, "Group3Agent4"),
+		},
 	}
 
 	// DO NOT MODIFY BELOW THIS LINE

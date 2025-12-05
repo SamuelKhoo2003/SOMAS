@@ -167,6 +167,11 @@ func (bga *BaseGameAgent) roundActionKey(s RoundAction) string {
 }
 
 func (bga *BaseGameAgent) HandleRequestRoundProposalsMessage(msg *RequestRoundProposalsMessage) {
+	// Do nothing if the agent is not playing
+	if bga.Role != ControllerLeaderRole && bga.Role != DictatorRole && bga.Role != ControllerRole {
+		return
+	}
+
 	fmt.Printf("%s: Received RequestRoundProposalsMessage for new round.\n", bga.Name)
 
 	// Create proposal for this round (Only proposes for own hero type currently)
@@ -341,6 +346,11 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 
 // Function to handle receiving the confirmed round action from the chair(team leader)
 func (bga *BaseGameAgent) HandleReplyConfirmedRoundActionMessage(msg *ReplyConfirmedRoundActionMessage) {
+	// Do nothing if the agent is not playing
+	if bga.Role != ControllerLeaderRole && bga.Role != DictatorRole && bga.Role != ControllerRole {
+		return
+	}
+
 	action := msg.ConfirmedRoundAction
 
 	// Everyone logs what the chair decided.

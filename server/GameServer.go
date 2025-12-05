@@ -346,8 +346,8 @@ func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 
 	// in loop, check for state of chairAgent, when count is done, print results
 	for {
-
-		if chairAgent.GetChairPhase1Ready() >= len(entryEligible) {
+		// GetChairPhase1Ready() is checking if the agents voted in have acknowledged their role
+		if chairAgent.GetChairPhase1Ready() >= 4 {
 			serv.setPlayingAgents(chairAgent.GetChairResults())
 			serv.AssignHeroes()
 
@@ -1251,13 +1251,13 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool, entry
 	}
 
 	for i := 0; i < len(allAgents); i++ {
-		tile := startTiles[i]
 		// Initialise agent
 		var ga agents.IGameAgent = allAgents[i]
 		ga.SetLootBalance(serv.initialLoot)
 		serv.AddAgent(ga)
 
 		if i < len(heroNames) {
+			tile := startTiles[i]
 			var hero hero.IHero = hero.GetBaseHero(tile, heroNames[i])
 			serv.heroes[heroNames[i]] = hero
 		}
