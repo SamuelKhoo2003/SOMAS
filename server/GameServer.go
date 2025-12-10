@@ -888,10 +888,14 @@ func (serv *GameServer) NextTile(current *infra.Tile, dir infra.Direction) (*inf
 	nextPos := (infra.Position{
 		X: pos.X + delta.X,
 		Y: pos.Y + delta.Y,
-	}).BoundToGrid()
+	})
+
+	if !nextPos.WithinGrid() {
+		return nil, false
+	}
 
 	nextTile := mall.GetTile(nextPos)
-	return nextTile, true
+	return nextTile, nextTile != nil
 }
 
 // might be worth making this something the agent keeps track of instead of game server
@@ -942,7 +946,6 @@ func (serv *GameServer) CheckLootShopInteractions() {
 				continue
 			} else {
 				hero.AddLoot(lootValue)
-				hero.AddEnergy(lootValue)
 				fmt.Printf("Before looting = %d\n", shopTile.LootValue)
 				shopTile.LootValue = 0 // Empty the shop after looting
 				fmt.Printf("Tile looted! Now = %d\n", shopTile.LootValue)

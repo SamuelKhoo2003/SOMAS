@@ -10,8 +10,8 @@ import (
 
 // "go run ."
 func main() {
-	iterations := flag.Int("iterations", 2, "Number of iterations to run")
-	gamesPerIteration := flag.Int("games", 1, "Games per iteration")
+	iterations := flag.Int("iterations", 1, "Number of iterations to run")
+	gamesPerIteration := flag.Int("games", 2, "Games per iteration")
 	showLoot := flag.Bool("show-loot", false, "Show agent loot balances and exit")
 	listAgents := flag.Bool("agents.list", false, "List all agents and their loot balances")
 	resetLoot := flag.Int("agents.reset-loot", -1, "Reset all agent loot to this value and exit")

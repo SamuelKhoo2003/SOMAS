@@ -535,8 +535,17 @@ func (bga *BaseGameAgent) SpendEnergy(cost int) bool {
 }
 
 func (bga *BaseGameAgent) spendEnergyForRoundVote(proposalCount int) bool {
-	// Cost is linear in proposals contributed: 1 energy per proposed action.
+	// Cost is linear in proposals contributed, but ranked_choice (Borda) counts half.
 	cost := proposalCount
+
+	if bga.VotingRules == "ranked_choice" {
+		cost = (proposalCount) / 2
+	}
+
+	if cost < 0 {
+		cost = 0
+	}
+
 	spent := bga.SpendEnergy(cost)
 	if spent {
 		fmt.Printf("Agent %s spent %d energy for round vote (remaining %d)\n", bga.Name, cost, bga.GetEnergyBalance())
@@ -595,8 +604,8 @@ func (bga *BaseGameAgent) GetVisibleHeroPositions() map[hero.HeroType]infra.Posi
 	return bga.HeroPositions
 }
 
-func (bga *BaseGameAgent) SetAgentUUIDtoNameMap(agentUUIDtoName map[uuid.UUID]string) {
-	bga.AgentUUIDtoName = agentUUIDtoName
+func (bga *BaseGameAgent) SetAgentUUIDtoNameMap(AgentUUIDtoName map[uuid.UUID]string) {
+	bga.AgentUUIDtoName = AgentUUIDtoName
 }
 
 // constructor for BaseGameAgent
@@ -648,13 +657,15 @@ func GetBaseGameAgent(funcs agent.IExposedServerFunctions[IGameAgent], name stri
 // SERVER INVOKES THIS EVERY ROUND, PASSES GAME STATE IN HERE SO AGENTS CAN DECIDE
 func (bga *BaseGameAgent) StartRound() {
 
-	if bga.hero == nil || bga.hero.HasExited() {
+	if bga.hero == nil {
 		// Do nothing if inactive; chair/dictator shouldn't block the server loop
 		if bga.Role == ControllerLeaderRole || bga.Role == DictatorRole {
 			bga.ChairPhase3Ready = true
 		}
 		return
 	}
+	// Agents that have left the map still need to coordinate and approve actions they own,
+	// so keep them in the round flow even if their hero has exited.
 	// Debug: Print assigned actions
 	if bga.hero != nil && len(bga.AssignedActions) > 0 {
 		actionNames := make([]string, len(bga.AssignedActions))
