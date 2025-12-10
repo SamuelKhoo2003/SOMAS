@@ -245,11 +245,14 @@ func (bga *BaseGameAgent) HandleRequestRoundActionMessage(msg *RequestRoundActio
 	}
 
 	if !skip {
-		expectedLen := 1
+		invalidLen := true
 		if bga.VotingRules == "ranked_choice" {
-			expectedLen = 4
+			if len(msg.ProposedRoundActions) <= 4 && len(msg.ProposedRoundActions) >= 1 {
+				invalidLen = false
+			}
+		} else {
+			invalidLen = len(msg.ProposedRoundActions) != 1
 		}
-		invalidLen := len(msg.ProposedRoundActions) != expectedLen
 		duplicateActions := false
 		if bga.VotingRules == "ranked_choice" {
 			if len(msg.ProposedRoundActions) > 0 {
