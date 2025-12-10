@@ -397,7 +397,7 @@ while running:
 
     if selected_hero:
         stats_y = layers_y + 2 * SIDEBAR_PADDING
-        for key in ["name", "energy", "loot", "layer"]:
+        for key in ["name", "agent", "energy", "loot", "layer"]:
             if key in selected_hero:
                 value = selected_hero[key]
                 # Display layer as "Floor X" (1-indexed)

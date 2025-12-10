@@ -26,6 +26,7 @@ type JSONTile struct {
 // HeroStats for output
 type HeroStats struct {
 	Name   string `json:"name"`
+	Agent  string `json:"agent"`
 	Energy int    `json:"energy"`
 	Loot   int    `json:"loot"`
 	Layer  int    `json:"layer"`
@@ -124,9 +125,11 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 
 	// Build hero stats
 	var heroes []HeroStats
-	for _, hero := range serv.heroes {
+	for _, agent := range serv.GetPlayingAgentsMap() {
+		hero := agent.GetAssignedHero()
 		heroes = append(heroes, HeroStats{
 			Name:   hero.GetName(),
+			Agent:  agent.GetName(),
 			Energy: hero.GetEnergy(),
 			Loot:   hero.GetLootAmount(),
 			Layer:  hero.GetLayer(),
