@@ -481,9 +481,18 @@ func (g2a *Group2Agent) ShouldParticipate(cost int) bool {
 			return true
 		}
 
-		// All other Phase 1 & 2 optional votes: opt out to save energy
-		g2a.trackParticipation(false, cost)
-		return false
+		// All other Phase 1 & 2 optional votes: decide based on chaos (inverse of Kappa)
+		// Lawful agents (high Kappa ≈ 1): Almost never participate (conserve energy strategically)
+		// Chaotic agents (low Kappa ≈ 0): Higher chance to participate randomly (unpredictable)
+		// Formula: participation_probability = (1 - Kappa) with random variation
+		// Expected value = (1 - Kappa), so Lawful=0% chance, Chaotic=100% chance on average
+		chaosLevel := 1.0 - g2a.Kappa
+		participationProbability := chaosLevel * rand.Float64()
+
+		// Make probabilistic decision
+		participate := rand.Float64() < participationProbability
+		g2a.trackParticipation(participate, cost)
+		return participate
 	}
 
 	// Phase 3: Use strategic decision-making below
@@ -597,26 +606,30 @@ func (g2a *Group2Agent) ShouldParticipate(cost int) bool {
 // Lawful agents: use stable rankings based on credit scores
 // Chaotic agents: add randomness to rankings
 func (g2a *Group2Agent) NominatePlayers(options []string) []string {
-	// Create agent-score pairs for ranking
+	// Always include yourself first if present
+	result := []string{}
+	myName := g2a.GetName()
+	remainingOptions := []string{}
+
+	for _, name := range options {
+		if name == myName {
+			result = append(result, name)
+		} else {
+			remainingOptions = append(remainingOptions, name)
+		}
+	}
+
+	// Create agent-score pairs for ranking remaining agents
 	type agentScore struct {
 		name  string
 		score float64
 	}
-	agents := make([]agentScore, len(options))
+	agents := make([]agentScore, len(remainingOptions))
 
-	for i, name := range options {
+	for i, name := range remainingOptions {
 		// getSocialCredit returns 50.0 (neutral) for unknown agents
 		// This allows scores to persist across game iterations
-		baseScore := g2a.getSocialCredit(name)
-
-		// Good agents prefer high social credit (trustworthy)
-		// Evil agents prefer low social credit (vulnerable/exploitable)
-		// Beta closer to 1 = Good, closer to 0 = Evil
-		score := baseScore
-		if g2a.Beta < 0.5 {
-			// Evil: invert scores (prefer low social credit agents)
-			score = 100.0 - baseScore
-		}
+		score := g2a.getSocialCredit(name)
 
 		// Chaotic agents add randomness (lower Kappa = more chaos)
 		chaosWeight := 1.0 - g2a.Kappa // Chaotic = 1, Lawful = 0
@@ -635,11 +648,11 @@ func (g2a *Group2Agent) NominatePlayers(options []string) []string {
 		}
 	}
 
-	// Return ranked names
-	result := make([]string, len(agents))
-	for i, a := range agents {
-		result[i] = a.name
+	// Append ranked names after self
+	for _, a := range agents {
+		result = append(result, a.name)
 	}
+
 	return result
 }
 
