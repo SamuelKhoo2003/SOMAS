@@ -41,6 +41,9 @@ type GameServer struct {
 
 	// Actions belonging to agents whose hero has exited become free for anyone to execute.
 	freeActions map[infra.Action]struct{}
+
+	// Roles at end of phase 2
+	iterationRoles map[uuid.UUID]agents.Role
 }
 
 // RunTurn now represents a full game inside an iteration.
@@ -52,6 +55,13 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 		return
 	}
 	fmt.Printf("\n====================[ ITERATION %d, GAME %d START ]====================\n", iterationIdx, gameIdx)
+
+	// Reset roles to those assigned at end of phase 2
+	for _, ag := range serv.GetPlayingAgentsMap() {
+		if role, ok := serv.iterationRoles[ag.GetID()]; ok {
+			ag.SetRoundRole(role)
+		}
+	}
 
 	serv.PrepareNewGame(iterationIdx, gameIdx)
 
@@ -121,6 +131,15 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 
 	fmt.Printf("\n====================[ GAME %d COMPLETE AFTER %d ROUNDS ]====================\n", gameIdx, round)
 	serv.finalizeEconomy(gameWon && !gameLost, iterationIdx, gameIdx)
+
+	// Prefund again for next game if applicable
+	if gameIdx < serv.gamesPerIteration-1 {
+		if !serv.fundEnergyForPhase2() {
+			fmt.Println("Entry funding for next game failed (insufficient loot); forfeiting iteration.")
+			serv.iterationForfeit = true
+			return
+		}
+	}
 }
 
 func (serv *GameServer) PrepareNewGame(iterationIdx, gameIdx int) {
@@ -388,6 +407,12 @@ func (serv *GameServer) RunStartOfIteration(iterationNum int) {
 		// Reset exit status for new iteration
 		hero.SetExited(false)
 		// Note: Don't reset memory (KnownExits, KnownShops) - agents remember across iterations
+	}
+
+	// Save roles
+	serv.iterationRoles = make(map[uuid.UUID]agents.Role)
+	for _, ag := range serv.GetPlayingAgentsMap() {
+		serv.iterationRoles[ag.GetID()] = ag.GetRoundRole()
 	}
 }
 
@@ -1009,7 +1034,6 @@ func (serv *GameServer) finalizeEconomy(gameWon bool, iterationIdx, gameIdx int)
 	if !gameWon {
 		fmt.Println("Clearing hero loot and energy after loss (agent balances retained).")
 		serv.burnAllEconomy()
-		serv.iterationForfeit = true
 		return
 	}
 
