@@ -503,6 +503,10 @@ func (bga *BaseGameAgent) GetVotingRules() string {
 	return bga.VotingRules
 }
 
+func (bga *BaseGameAgent) GetPenaltyRules() string {
+	return bga.PenaltyRule
+}
+
 func (bga *BaseGameAgent) ResetStartRound() {
 	// Reset last round's winning action info
 	bga.LastConfirmedAction = nil

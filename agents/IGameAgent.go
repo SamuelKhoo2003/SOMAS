@@ -69,6 +69,7 @@ type IGameAgent interface {
 	ResetStartRound()
 	StartRound() /// To be invoked by GameServer every round (Movement turn) in phase 3
 	GetVotingRules() string
+	GetPenaltyRules() string
 	GetChairPhase3Ready() bool
 
 	// create messages

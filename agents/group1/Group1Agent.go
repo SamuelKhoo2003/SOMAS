@@ -1406,7 +1406,7 @@ func (ga *Group1Agent) evaluateAction() []ActionScore {
 			fmt.Println("Dictator Agent", ga.Name, "reducing own hero", ownHero.GetHeroType(), " action score due to high loot:", ownLoot, "vs", maxOtherLoot)
 			for i := range actionScores {
 				if lootdiffFactor > ga.Selfishness {
-					actionScores[i].Score *= 0
+					actionScores[i].Score *= 0.2
 				}
 			}
 		} else {

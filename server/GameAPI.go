@@ -38,6 +38,9 @@ type GameIteration struct {
 	Game           int            `json:"game"`
 	Round          int            `json:"round"`
 	Turn           int            `json:"turn"` // backwards compatibility with the viewer
+	VoteRule       string         `json:"voteRule"`
+	LootRule       string         `json:"lootRule"`
+	PenaltyRule    string         `json:"penaltyRule"`
 	LayerIndex     int            `json:"layerIndex"`
 	LayerCount     int            `json:"layerCount"`
 	Layers         [][][]JSONTile `json:"layers"`
@@ -124,6 +127,7 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 	}
 
 	// Build hero stats
+
 	var heroes []HeroStats
 	for _, agent := range serv.GetPlayingAgentsMap() {
 		hero := agent.GetAssignedHero()
@@ -145,11 +149,23 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 		}
 	}
 
+	// Get rules
+	var voteRule, lootRule, penaltyRule string
+	for _, agent := range serv.GetPlayingAgentsMap() {
+		voteRule = agent.GetVotingRules()
+		lootRule = agent.GetLootRule()
+		penaltyRule = agent.GetPenaltyRules()
+		break // all agents have the same rules
+	}
+
 	GameIteration := GameIteration{
 		Iteration:      iteration,
 		Game:           game,
 		Round:          round,
 		Turn:           round,
+		VoteRule:       voteRule,
+		LootRule:       lootRule,
+		PenaltyRule:    penaltyRule,
 		LayerIndex:     currentLayer,
 		LayerCount:     layerCount,
 		Layers:         layers,

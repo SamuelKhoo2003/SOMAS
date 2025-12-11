@@ -350,6 +350,9 @@ while running:
         f"Iteration: {grid.get('iteration', '?')}",
         f"Game: {grid.get('game', '?')}",
         f"Round: {round_value}",
+        f"Vote R: {grid.get('voteRule', '?')}",
+        f"Loot R: {grid.get('lootRule', '?')}",
+        f"Pen R: {grid.get('penaltyRule', '?')}"
     ]
     for idx, text in enumerate(sidebar_lines):
         rendered = sidebar_font.render(text, True, (255, 255, 255))
@@ -369,6 +372,7 @@ while running:
     if "layers" in grid:
         layer_text = sidebar_font.render(f"Floor: {selected_layer+1}/{layer_count}", True, (255,255,255))
         screen.blit(layer_text, (sidebar_x, layers_y))
+
 
     # Layer arrows (up/down) in sidebar - position inside sidebar for clarity
     layer_w, layer_h = 36, 36
