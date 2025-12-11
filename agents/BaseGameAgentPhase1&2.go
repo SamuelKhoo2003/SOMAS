@@ -698,6 +698,19 @@ func (bca *BaseGameAgent) StartPhase1(agentNames []string, numAgents int) {
 
 // phase 2 start
 func (bca *BaseGameAgent) StartPhase2() {
+	cfg := bca.experimentConfig
+	if cfg != nil {
+		if cfg.ForceVotingRule != "" {
+			bca.VotingRules = cfg.ForceVotingRule
+		}
+		if cfg.ForceLootRule != "" {
+			bca.SetLootRule(cfg.ForceLootRule)
+		}
+		if cfg.ForcePenaltyRule != "" {
+			bca.PenaltyRule = cfg.ForcePenaltyRule
+		}
+	}
+
 	if bca.Role == ControllerLeaderRole {
 		fmt.Printf("Controller Leader %s: Starting phase 2\n", bca.Name)
 
@@ -714,6 +727,32 @@ func (bca *BaseGameAgent) StartPhase2() {
 		bca.TeamLeaderLootBordaReplies = 0
 		bca.TeamLeaderPenaltyBordaScores = [3]int{0, 0, 0}
 		bca.TeamLeaderPenaltyBordaReplies = 0
+
+		// Forced voting rule path for experiments
+		if cfg != nil && cfg.ForceVotingRule != "" {
+			bca.VotingRules = cfg.ForceVotingRule
+
+			if bca.VotingRules == "dictatorship" {
+				dictator := bca.Name
+				if len(bca.ChairResults) > 0 {
+					dictator = bca.ChairResults[0]
+				}
+				dictatorMsg := bca.GetCustomMessage(fmt.Sprintf("dictator_elected:%s", dictator))
+				bca.BroadcastSynchronousMessage(dictatorMsg)
+				// Broadcast does not reach the sender, so explicitly deliver the dictator message
+				// to ourselves to ensure the elected dictator applies the role and decides rules.
+				bca.SendSynchronousMessage(dictatorMsg, bca.GetID())
+			} else {
+				lootReqMsg := bca.GetRequestVoteMessage("loot_distribution", bca.TeamLeaderLootOptions[:])
+				bca.BroadcastSynchronousMessage(lootReqMsg)
+
+				penaltyReqMsg := bca.GetRequestVoteMessage("penalty", bca.TeamLeaderPenaltyOptions[:])
+				bca.BroadcastSynchronousMessage(penaltyReqMsg)
+			}
+
+			bca.SignalMessagingComplete()
+			return
+		}
 
 		// Start with First Vote Item
 		// 1. Voting rules in game - using Borda count

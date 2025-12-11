@@ -3,3 +3,4 @@ somas_env/
 venv/
 SOMAS-CW-2025.exe
 AgentStorage.json
+experiment_results.csv

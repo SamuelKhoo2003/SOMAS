@@ -42,6 +42,9 @@ type GameServer struct {
 	// Actions belonging to agents whose hero has exited become free for anyone to execute.
 	freeActions map[infra.Action]struct{}
 
+	experimentConfig *agents.ExperimentConfig
+	gameResults      []GameResult
+
 	// Roles at end of phase 2
 	iterationRoles map[uuid.UUID]agents.Role
 }
@@ -52,6 +55,7 @@ type GameServer struct {
 func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 	if serv.iterationForfeit {
 		fmt.Printf("Iteration %d already forfeited; skipping game %d\n", iterationIdx, gameIdx)
+		serv.recordGameResult(false, iterationIdx, gameIdx)
 		return
 	}
 	fmt.Printf("\n====================[ ITERATION %d, GAME %d START ]====================\n", iterationIdx, gameIdx)
@@ -130,6 +134,7 @@ func (serv *GameServer) RunTurn(iterationIdx, gameIdx int) {
 	}
 
 	fmt.Printf("\n====================[ GAME %d COMPLETE AFTER %d ROUNDS ]====================\n", gameIdx, round)
+	serv.recordGameResult(gameWon && !gameLost, iterationIdx, gameIdx)
 	serv.finalizeEconomy(gameWon && !gameLost, iterationIdx, gameIdx)
 
 	// Prefund again for next game if applicable
@@ -1065,6 +1070,65 @@ func (serv *GameServer) currentLootRule() string {
 	return "evenly_split"
 }
 
+func (serv *GameServer) currentPenaltyRule() string {
+	for _, ag := range serv.GetPlayingAgentsMap() {
+		if rule := ag.GetPenaltyRule(); rule != "" {
+			return rule
+		}
+	}
+	return ""
+}
+
+func (serv *GameServer) currentVotingRule() string {
+	for _, ag := range serv.GetPlayingAgentsMap() {
+		if rule := ag.GetVotingRules(); rule != "" {
+			return rule
+		}
+	}
+	return ""
+}
+
+func (serv *GameServer) recordGameResult(gameWon bool, iterationIdx, gameIdx int) {
+	if serv.experimentConfig == nil {
+		return
+	}
+
+	res := GameResult{
+		Iteration:    iterationIdx,
+		Game:         gameIdx,
+		Selfishness:  serv.experimentConfig.Selfishness,
+		VotingRule:   serv.experimentConfig.ForceVotingRule,
+		LootRule:     serv.currentLootRule(),
+		PenaltyRule:  serv.currentPenaltyRule(),
+		Won:          gameWon,
+		HeroLoot:     make(map[string]int),
+		HeroEnergy:   make(map[string]int),
+		HeroOrdering: append([]hero.HeroType{}, hero.HeroTypes...),
+	}
+
+	if res.VotingRule == "" {
+		res.VotingRule = serv.currentVotingRule()
+	}
+
+	for _, ht := range hero.HeroTypes {
+		name := hero.HeroName[ht]
+		heroLoot := 0
+		heroEnergy := 0
+		if h := serv.heroes[ht]; h != nil {
+			if gameWon {
+				heroEnergy = h.GetEnergy()
+				heroLoot = h.GetLootAmount()
+			} else {
+				heroEnergy = 0
+			}
+		}
+		res.HeroLoot[name] = heroLoot
+		res.HeroEnergy[name] = heroEnergy
+	}
+
+	serv.gameResults = append(serv.gameResults, res)
+}
+
 func (serv *GameServer) distributeLoot() {
 	rule := serv.currentLootRule()
 	totalLoot := 0
@@ -1290,6 +1354,10 @@ func (serv *GameServer) Start() {
 //}
 
 func makeGameServer(iterations, gamesPerIteration int, connectSocket bool, entryCost int, initialLoot int, resetStorage bool) *GameServer {
+	return makeGameServerWithConfig(iterations, gamesPerIteration, connectSocket, entryCost, initialLoot, resetStorage, nil)
+}
+
+func makeGameServerWithConfig(iterations, gamesPerIteration int, connectSocket bool, entryCost int, initialLoot int, resetStorage bool, cfg *agents.ExperimentConfig) *GameServer {
 	// embed BaseServer: maxTimeout = 10ms, maxThreads = 100
 	serv := &GameServer{
 		BaseServer:        server.CreateBaseServer[agents.IGameAgent](iterations, gamesPerIteration, 10*time.Millisecond, 100), // treat BaseServer turns as games-per-iteration
@@ -1301,6 +1369,7 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool, entry
 		energyToLootRate:  infra.EnergyToLootRate,
 		gamesPerIteration: gamesPerIteration,
 		freeActions:       make(map[infra.Action]struct{}),
+		experimentConfig:  cfg,
 	}
 	serv.InitialiseEconomy(entryCost, initialLoot)
 
@@ -1339,6 +1408,7 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool, entry
 	for i := 0; i < len(allAgents); i++ {
 		// Initialise agent
 		var ga agents.IGameAgent = allAgents[i]
+		ga.SetExperimentConfig(cfg)
 		ga.SetLootBalance(serv.initialLoot)
 		serv.AddAgent(ga)
 
@@ -1360,14 +1430,20 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool, entry
 		ag.SetAgentUUIDtoNameMap(agentUUIDtoName)
 	}
 
-	fmt.Println("===INITIAL GRID===:")
-	serv.PrintGrid()
+	if cfg == nil {
+		fmt.Println("===INITIAL GRID===:")
+		serv.PrintGrid()
+	}
 
 	return serv
 }
 
 func MakeGameServerWithSocket(iterations, gamesPerIteration int, connectSocket bool, entryCost int, initialLoot int, resetStorage bool) *GameServer {
-	return makeGameServer(iterations, gamesPerIteration, connectSocket, entryCost, initialLoot, resetStorage)
+	return makeGameServerWithConfig(iterations, gamesPerIteration, connectSocket, entryCost, initialLoot, resetStorage, nil)
+}
+
+func MakeGameServerForExperiment(iterations, gamesPerIteration int, cfg *agents.ExperimentConfig) *GameServer {
+	return makeGameServerWithConfig(iterations, gamesPerIteration, false, infra.DefaultEntryCost, infra.DefaultInitialLoot, true, cfg)
 }
 
 func (serv *GameServer) InitialiseEconomy(entryCost, initialLoot int) {

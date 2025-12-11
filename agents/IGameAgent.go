@@ -18,6 +18,10 @@ type IGameAgent interface {
 	GetAssignedHero() hero.IHero
 	GetHeroType() hero.HeroType
 
+	// Experiment configuration
+	SetExperimentConfig(cfg *ExperimentConfig)
+	GetExperimentConfig() *ExperimentConfig
+
 	// GameState
 	GetGameState() GameState
 	SetGameState(gameState GameState)
@@ -35,6 +39,8 @@ type IGameAgent interface {
 	SpendEnergy(cost int) bool
 	GetLootRule() string
 	SetLootRule(rule string)
+	GetPenaltyRule() string
+	SetPenaltyRule(rule string)
 	SetExpectedActionProposals(expected int)
 	SetRoundsRemaining(rounds int)
 	SetVisibleHeroEnergy(energies map[hero.HeroType]int)

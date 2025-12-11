@@ -42,6 +42,8 @@ type BaseGameAgent struct {
 
 	Self IGameAgent `json:"-"`
 
+	experimentConfig *ExperimentConfig `json:"-"`
+
 	gameState GameState `json:"-"`
 
 	// 2 assigned actions at start of Phase 3
@@ -115,6 +117,14 @@ type BaseGameAgent struct {
 
 func (bga *BaseGameAgent) SetSelf(self IGameAgent) {
 	bga.Self = self
+}
+
+func (bga *BaseGameAgent) SetExperimentConfig(cfg *ExperimentConfig) {
+	bga.experimentConfig = cfg
+}
+
+func (bga *BaseGameAgent) GetExperimentConfig() *ExperimentConfig {
+	return bga.experimentConfig
 }
 func (bga *BaseGameAgent) SetAssignedActions(actions []infra.Action) {
 	bga.AssignedActions = actions
@@ -584,8 +594,16 @@ func (bga *BaseGameAgent) GetLootRule() string {
 	return bga.LootRule
 }
 
+func (bga *BaseGameAgent) GetPenaltyRule() string {
+	return bga.PenaltyRule
+}
+
 func (bga *BaseGameAgent) SetLootRule(rule string) {
 	bga.LootRule = rule
+}
+
+func (bga *BaseGameAgent) SetPenaltyRule(rule string) {
+	bga.PenaltyRule = rule
 }
 
 func (bga *BaseGameAgent) SetExpectedActionProposals(expected int) {

@@ -1228,14 +1228,16 @@ func (ga *Group1Agent) scoreActionsForHero(
 				}
 
 			case infra.Warp:
-				if tile != nil && tile.Type == infra.WarpTile {
+				// Need a target to measure improvement; skip if none available.
+				if tile != nil && tile.Type == infra.WarpTile && target != nil {
 					if tile.WarpLink != nil && posManhattanDistance(tile.WarpLink.Pos, target.Pos) <= posManhattanDistance(tile.Pos, target.Pos)-1 {
 						score += 3
 					}
 				}
 
 			case infra.UseEscalator:
-				if tile != nil && tile.Type == infra.EscalatorTile {
+				// Need a target to compare distances; skip if none available.
+				if tile != nil && tile.Type == infra.EscalatorTile && target != nil {
 					d1, _ := ga.manhattanDistance(tile.EscalatorLink, target)
 					d2, _ := ga.manhattanDistance(tile, target)
 					if tile.EscalatorLink != nil && d1 < d2 {
@@ -1343,8 +1345,9 @@ func (ga *Group1Agent) evaluateAction() []ActionScore {
 
 	const timeLowerBound = 20
 	const timeMultiplier = 50.0
-	const lowEnergyThreshold = 20
-	const lowEnergyMultiplier = 10.0
+	const lowEnergyThreshold = 30
+	const lowEnergyMultiplier = 4
+	const leaveNowEnergy = 15
 
 	ga.refreshKnowledgeFromGameState()
 	ownHero := ga.GetAssignedHero()
@@ -1527,6 +1530,11 @@ func (ga *Group1Agent) evaluateAction() []ActionScore {
 			actionScores := actionOptions[ht]
 			for i := range actionScores {
 				actionScores[i].Score *= (lowEnergyMultiplier * (1.0 + (lowEnergyThreshold-float64(h.GetEnergy()))/lowEnergyThreshold))
+			}
+			if h.GetEnergy() < leaveNowEnergy {
+				for i := range actionScores {
+					actionScores[i].Score += 10000
+				}
 			}
 		}
 	}
