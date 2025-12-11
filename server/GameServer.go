@@ -38,6 +38,9 @@ type GameServer struct {
 	iterationForfeit  bool
 	gamesPerIteration int
 	noActionStreak    int // consecutive rounds with no executed action
+
+	// Actions belonging to agents whose hero has exited become free for anyone to execute.
+	freeActions map[infra.Action]struct{}
 }
 
 // RunTurn now represents a full game inside an iteration.
@@ -125,6 +128,7 @@ func (serv *GameServer) PrepareNewGame(iterationIdx, gameIdx int) {
 	serv.RegenerateMall()
 	serv.ResetHeroesForNewGame()
 	serv.noActionStreak = 0
+	serv.freeActions = make(map[infra.Action]struct{})
 	// Initialize timer for the new game
 	serv.roundsRemaining = infra.DefaultTimerRounds
 	serv.timerActive = true
@@ -584,7 +588,7 @@ func (serv *GameServer) RunAction() bool {
 		hero.HeroName[winningAction.HeroType],
 	)
 
-	if !serv.agentControlsAction(winningAgent, winningAction.Action) {
+	if !serv.agentControlsAction(winningAgent, winningAction) {
 		fmt.Printf("Server: agent %v is not authorised to execute %v; skipping action.\n",
 			winningAgent.GetID(),
 			infra.ActionName[winningAction.Action],
@@ -603,12 +607,18 @@ func (serv *GameServer) RunAction() bool {
 	return true
 }
 
-func (serv *GameServer) agentControlsAction(agent agents.IGameAgent, action infra.Action) bool {
+func (serv *GameServer) agentControlsAction(agent agents.IGameAgent, winningAction agents.RoundAction) bool {
 	for _, allowed := range agent.GetAssignedActions() {
-		if allowed == action {
+		if allowed == winningAction.Action {
 			return true
 		}
 	}
+
+	// If the hero's owner has exited, the action is free for anyone to execute.
+	if _, ok := serv.freeActions[winningAction.Action]; ok {
+		return true
+	}
+
 	return false
 }
 
@@ -922,6 +932,48 @@ func (serv *GameServer) CheckExitConditions() {
 		if !hero.HasExited() && tile.Type == infra.ExitTile {
 			hero.SetExited(true)
 			fmt.Printf("[%s] has reached an exit and exited!\n", hero.GetName())
+
+			// Check if the exiting hero belongs to the dictator agent
+			exitingHeroType := hero.GetHeroType()
+			exitingAgent := serv.GetGameAgentWithHero(exitingHeroType)
+
+			// Free this agent's assigned actions for everyone else once their hero exits
+			if exitingAgent != nil {
+				// Record free actions
+				for _, a := range exitingAgent.GetAssignedActions() {
+					serv.freeActions[a] = struct{}{}
+				}
+				// Append freed actions to all remaining agents so anyone can accept/execute them
+				for _, ag := range serv.playingAgents {
+					current := ag.GetAssignedActions()
+					// Build a set for quick lookup to avoid duplicates
+					seen := make(map[infra.Action]struct{}, len(current))
+					for _, c := range current {
+						seen[c] = struct{}{}
+					}
+					updated := append([]infra.Action{}, current...)
+					for a := range serv.freeActions {
+						if _, ok := seen[a]; !ok {
+							updated = append(updated, a)
+						}
+					}
+					ag.SetAssignedActions(updated)
+				}
+			}
+
+			if exitingAgent != nil && exitingAgent.GetRoundRole() == agents.DictatorRole {
+				fmt.Printf("Dictator agent %s's hero has exited. Selecting new dictator...\n", exitingAgent.GetName())
+
+				// Demote the exiting dictator before reassignment to avoid two dictators in the next round
+				exitingAgent.SetRoundRole(agents.VoterRole)
+				newDictator := serv.GetNewDictatorAgent(exitingAgent)
+				if newDictator != nil {
+					newDictator.SetRoundRole(agents.DictatorRole)
+					fmt.Printf("New dictator selected: %s\n", newDictator.GetName())
+				} else {
+					fmt.Printf("Warning: Could not find a new dictator agent!\n")
+				}
+			}
 		}
 	}
 }
@@ -1224,6 +1276,7 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool, entry
 		lootToEnergyRate:  infra.LootToEnergyRate,
 		energyToLootRate:  infra.EnergyToLootRate,
 		gamesPerIteration: gamesPerIteration,
+		freeActions:       make(map[infra.Action]struct{}),
 	}
 	serv.InitialiseEconomy(entryCost, initialLoot)
 
@@ -1246,8 +1299,12 @@ func makeGameServer(iterations, gamesPerIteration int, connectSocket bool, entry
 	heroNames := [4]hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
 
 	allAgents := group1.GetAllGroupGameAgents(serv)
-	allAgents = append(allAgents, group2.GetAllGroupGameAgents(serv)...)
-	allAgents = append(allAgents, group3.GetAllGroupGameAgents(serv)...)
+	allAgentsIgnoreTemp := append(allAgents, group2.GetAllGroupGameAgents(serv)...)
+	allAgentsIgnoreTemp = append(allAgents, group3.GetAllGroupGameAgents(serv)...)
+
+	if len(allAgentsIgnoreTemp) > 4 {
+		fmt.Println("Temporarily removed for testing")
+	}
 
 	// Each group returns at least 1 agent
 	// If an extra one is required, we take the default agent
@@ -1356,4 +1413,48 @@ func (serv *GameServer) setPlayingAgents(playingAgents []string) {
 			serv.playingAgents[agent.GetID()] = agent
 		}
 	}
+}
+
+func (serv *GameServer) GetNewDictatorAgent(oldDictator agents.IGameAgent) agents.IGameAgent {
+	oldDictatorName := oldDictator.GetName()
+
+	// Prefer the most complete hierarchy available (controller leader holds the Borda tally).
+	bestHierarchy := oldDictator.GetDictatorHeirarchy()
+	bestLen := len(bestHierarchy)
+	for _, agent := range serv.playingAgents {
+		if agent.GetID() == oldDictator.GetID() {
+			continue
+		}
+		hierarchy := agent.GetDictatorHeirarchy()
+		if len(hierarchy) > bestLen {
+			bestHierarchy = hierarchy
+			bestLen = len(hierarchy)
+		}
+	}
+
+	for _, agentID := range bestHierarchy {
+		if oldDictatorName != agentID {
+			for _, agent := range serv.playingAgents {
+				if agent.GetName() == agentID {
+					// Check if this agent's hero has not exited
+					agentHero := serv.heroes[agent.GetHeroType()]
+					if agentHero != nil && !agentHero.HasExited() {
+						return agent
+					}
+				}
+			}
+		}
+	}
+
+	// Fallback: find any agent whose hero hasn't exited
+	for _, agent := range serv.playingAgents {
+		if oldDictatorName != agent.GetName() {
+			agentHero := serv.heroes[agent.GetHeroType()]
+			if agentHero != nil && !agentHero.HasExited() {
+				return agent
+			}
+		}
+	}
+
+	return nil
 }

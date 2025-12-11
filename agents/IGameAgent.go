@@ -116,6 +116,7 @@ type IGameAgent interface {
 	// Phase 3
 	BuildProposalsFor() []RoundAction
 	AcceptOrRejectWinningAction(winningAction RoundAction) bool
+	GetDictatorHeirarchy() []string
 }
 
 // TileStatusView summarises the visible state of key tiles so agents can quickly reason about remaining resources.

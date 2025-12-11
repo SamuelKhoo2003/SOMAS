@@ -14,7 +14,16 @@ CI_MODE = os.environ.get("CI", "false").lower() == "true"
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--show-loot", action="store_true", help="Render agent loot balances without running a match")
+parser.add_argument("--quiet", action="store_true", help="Suppress console output (Python + Go child process)")
 args = parser.parse_args()
+
+
+# ---------------------------
+# Logging helper (respect quiet flag)
+# ---------------------------
+def log(*msg, **kwargs):
+    if not args.quiet:
+        print(*msg, **kwargs)
 
 
 # ---------------------------
@@ -129,13 +138,17 @@ if args.show_loot:
 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 sock.bind((HOST, PORT))
 sock.listen(1)
-print(f"Listening on {HOST}:{PORT} ...")
+log(f"Listening on {HOST}:{PORT} ...")
 
-go_proc = subprocess.Popen(["./SOMAS-CW-2025"])
-print("Launched Go game...")
+go_proc = subprocess.Popen(
+    ["./SOMAS-CW-2025"],
+    stdout=subprocess.DEVNULL if args.quiet else None,
+    stderr=subprocess.DEVNULL if args.quiet else None,
+)
+log("Launched Go game...")
 
 conn, addr = sock.accept()
-print(f"Connected by {addr}")
+log(f"Connected by {addr}")
 
 # ---------------------------
 # Read incoming JSON lines
@@ -156,7 +169,7 @@ with conn:
             except json.JSONDecodeError:
                 continue
 
-print(f"Received {len(grids)} game states.")
+log(f"Received {len(grids)} game states.")
 conn.close()
 sock.close()
 
@@ -203,12 +216,29 @@ running = True
 while running:
     mouse = pygame.mouse.get_pos()
     click = False
+    layer_delta = 0
 
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             running = False
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             click = True
+        elif event.type == pygame.KEYDOWN and grids:
+            # Single-step navigation
+            if event.key in (pygame.K_RIGHT, pygame.K_d):
+                current_index = min(current_index + 1, len(grids) - 1)
+            elif event.key in (pygame.K_LEFT, pygame.K_a):
+                current_index = max(current_index - 1, 0)
+            # Jump 10 states at a time
+            elif event.key in (pygame.K_PAGEDOWN, pygame.K_PERIOD):
+                current_index = min(current_index + 10, len(grids) - 1)
+            elif event.key in (pygame.K_PAGEUP, pygame.K_COMMA):
+                current_index = max(current_index - 10, 0)
+            # Floor navigation
+            elif event.key in (pygame.K_UP, pygame.K_w):
+                layer_delta = 1
+            elif event.key in (pygame.K_DOWN, pygame.K_s):
+                layer_delta = -1
 
     if not grids:
         screen.fill((0, 0, 0))
@@ -228,6 +258,8 @@ while running:
             selected_layer = layer_count - 1
         if selected_layer < 0:
             selected_layer = 0
+        if layer_delta != 0:
+            selected_layer = min(max(selected_layer + layer_delta, 0), max(0, layer_count - 1))
         board = grid.get("layers", [])[selected_layer]
     else:
         # fallback (if server hasn't provided layers)

@@ -1344,7 +1344,7 @@ func (ga *Group1Agent) evaluateAction() []ActionScore {
 	const timeLowerBound = 20
 	const timeMultiplier = 50.0
 	const lowEnergyThreshold = 20
-	const lowEnergyMultiplier = 2.0
+	const lowEnergyMultiplier = 10.0
 
 	ga.refreshKnowledgeFromGameState()
 	ownHero := ga.GetAssignedHero()
@@ -1554,6 +1554,11 @@ func (ga *Group1Agent) evaluateAction() []ActionScore {
 // BuildProposalsFor is called by the server via the IGameAgent interface
 // (indirectly through BaseGameAgent.getValidProposedActions).
 func (ga *Group1Agent) BuildProposalsFor() []agents.RoundAction {
+	ownHero := ga.GetAssignedHero()
+	if ownHero == nil || ownHero.HasExited() {
+		return []agents.RoundAction{}
+	}
+
 	scored := ga.evaluateAction()
 	if len(scored) == 0 {
 		return []agents.RoundAction{}
@@ -1577,10 +1582,12 @@ func (ga *Group1Agent) BuildProposalsFor() []agents.RoundAction {
 	}
 
 	best := scored[0]
+
 	return []agents.RoundAction{{
 		Action:   best.Action,
 		HeroType: best.HeroType,
 	}}
+
 }
 
 // AcceptOrRejectWinningAction is called ONLY if we control the hero AND the action.

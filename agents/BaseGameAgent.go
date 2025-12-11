@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"sort"
 
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/agent"
 	"github.com/google/uuid"
@@ -406,11 +407,28 @@ func (bga *BaseGameAgent) HandleReplyConfirmedRoundActionMessage(msg *ReplyConfi
 
 	// Mark the agent that is assigned the hero in the winning action using a boolean variable that the server can query later.
 
-	// Check if action.Action is included in the list of assignedActions
+	// Check if action.Action is included in the list of assignedActions, unless the owning hero has exited
 	bga.IsControllerOfLastAction = false
-	for i := range 2 {
-		if action.Action == bga.AssignedActions[i] {
-			bga.IsControllerOfLastAction = true
+
+	// If the hero that owns this action has already exited, treat this action as free for anyone to execute.
+	freeAction := false
+	if bga.gameState.AgentToHeroMap != nil {
+		for _, h := range bga.gameState.AgentToHeroMap {
+			if h != nil && h.GetHeroType() == action.HeroType && h.HasExited() {
+				freeAction = true
+				break
+			}
+		}
+	}
+
+	if freeAction {
+		bga.IsControllerOfLastAction = true
+	} else {
+		for _, assigned := range bga.AssignedActions {
+			if action.Action == assigned {
+				bga.IsControllerOfLastAction = true
+				break
+			}
 		}
 	}
 
@@ -935,6 +953,22 @@ func (bga *BaseGameAgent) getValidProposedActions() []RoundAction {
 	}
 
 	return filteredProposals
+}
+
+func (bga *BaseGameAgent) GetDictatorHeirarchy() []string {
+	scores := bga.TeamLeaderDictatorBordaScores
+
+	agentIDs := make([]string, 0, len(scores))
+
+	for agentID := range scores {
+		agentIDs = append(agentIDs, agentID)
+	}
+	sort.SliceStable(agentIDs, func(i, j int) bool {
+		return scores[agentIDs[i]] < scores[agentIDs[j]]
+	})
+
+	fmt.Println(agentIDs)
+	return agentIDs
 }
 
 // Scheduler functions

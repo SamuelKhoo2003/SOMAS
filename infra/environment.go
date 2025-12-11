@@ -15,12 +15,12 @@ const (
 	DefaultLayerCount = 4
 
 	DefaultShopCount     = 8
-	DefaultShopLootMin   = 1
-	DefaultShopLootMax   = 3
-	DefaultTimeTileCount = 2  // Number of time tiles to place
-	DefaultTimerRounds   = 20 // Initial number of rounds before timer expires
-	TimeTileBonusMin     = 5  // Minimum number of rounds added when using a time tile
-	TimeTileBonusMax     = 10 // Maximum number of rounds added when using a time tile
+	DefaultShopLootMin   = 30
+	DefaultShopLootMax   = 50
+	DefaultTimeTileCount = 6   // Number of time tiles to place
+	DefaultTimerRounds   = 100 // Initial number of rounds before timer expires
+	TimeTileBonusMin     = 20  // Minimum number of rounds added when using a time tile
+	TimeTileBonusMax     = 60  // Maximum number of rounds added when using a time tile
 
 	DefaultWarpPairCount      = 2
 	DefaultEscalatorPairCount = 2
