@@ -114,6 +114,14 @@ func writeCSV(path string, results []gameServer.GameResult) error {
 		header = append(header, fmt.Sprintf("%s_energy", name))
 	}
 
+	// Agent name columns (fixed order as requested)
+	header = append(header,
+		"TrollAgentName",
+		"ElfAgentName",
+		"OrcAgentName",
+		"DwarfAgentName",
+	)
+
 	if !exists {
 		if err := w.Write(header); err != nil {
 			return err
@@ -140,6 +148,14 @@ func writeCSV(path string, results []gameServer.GameResult) error {
 			name := hero.HeroName[ht]
 			row = append(row, strconv.Itoa(r.HeroEnergy[name]))
 		}
+
+		// Agent names for each hero type
+		row = append(row,
+			r.HeroAgents["Troll"],
+			r.HeroAgents["Elf"],
+			r.HeroAgents["Orc"],
+			r.HeroAgents["Dwarf"],
+		)
 
 		if err := w.Write(row); err != nil {
 			return err

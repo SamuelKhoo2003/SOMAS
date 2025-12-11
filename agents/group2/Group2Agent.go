@@ -38,7 +38,7 @@ type Group2Agent struct {
 
 	// Movement Memory - tracks visited tiles across all heroes
 	// AllVisitedTiles tracks all positions visited by any hero (position -> visit count)
-	AllVisitedTiles map[infra.Position]int
+	AllVisitedTiles map[infra.Position]int `json:"-"`
 
 	// Voting Strategy - tracks participation decisions to conserve energy
 	VotingParticipationHistory []bool // Track recent participation decisions
@@ -61,12 +61,13 @@ type Group2Agent struct {
 //   - lambda (energy concern): Evil agents hoard energy, Good agents sacrifice for team
 //
 // Example:
-//   GetGroup2Agent(funcs, "Alice", 0.8, 0.7) // Lawful Good
-//   GetGroup2Agent(funcs, "Bob", 0.2, 0.3)   // Chaotic Evil
+//
+//	GetGroup2Agent(funcs, "Alice", 0.8, 0.7) // Lawful Good
+//	GetGroup2Agent(funcs, "Bob", 0.2, 0.3)   // Chaotic Evil
 func GetGroup2Agent(
 	funcs agent.IExposedServerFunctions[agents.IGameAgent],
 	name string,
-	goodness float64,   // 0=Evil, 0.5=Neutral, 1=Good
+	goodness float64, // 0=Evil, 0.5=Neutral, 1=Good
 	lawfulness float64, // 0=Chaotic, 0.5=Neutral, 1=Lawful
 ) *Group2Agent {
 	// Convert simple parameters to alignment matrix
@@ -83,8 +84,8 @@ func GetGroup2Agent(
 	}
 
 	// Compute and cache base parameters from alignment matrix
-	agent.BaseBeta = goodness    // Direct assignment (matrix constructed for this)
-	agent.BaseKappa = lawfulness // Direct assignment (matrix constructed for this)
+	agent.BaseBeta = goodness                // Direct assignment (matrix constructed for this)
+	agent.BaseKappa = lawfulness             // Direct assignment (matrix constructed for this)
 	agent.BaseTau = agent.computeTau()       // Computed from matrix (Chaotic = higher tau)
 	agent.BaseLambda = agent.computeLambda() // Computed from matrix (Evil = higher lambda)
 
@@ -101,14 +102,17 @@ func GetGroup2Agent(
 // This is for advanced users who want fine-grained control over the alignment distribution
 //
 // Alignment Matrix format: [Good/Neutral/Evil][Lawful/Neutral/Chaotic]
-//   Row 0: Good,    Row 1: Neutral, Row 2: Evil
-//   Col 0: Lawful,  Col 1: Neutral, Col 2: Chaotic
+//
+//	Row 0: Good,    Row 1: Neutral, Row 2: Evil
+//	Col 0: Lawful,  Col 1: Neutral, Col 2: Chaotic
 //
 // Example - Pure Lawful Good:
-//   matrix := [3][3]float64{{1, 0, 0}, {0, 0, 0}, {0, 0, 0}}
+//
+//	matrix := [3][3]float64{{1, 0, 0}, {0, 0, 0}, {0, 0, 0}}
 //
 // Example - Mixed personality (mostly Chaotic Neutral with some Evil):
-//   matrix := [3][3]float64{{0, 0, 0}, {0, 0.6, 0.3}, {0, 0, 0.1}}
+//
+//	matrix := [3][3]float64{{0, 0, 0}, {0, 0.6, 0.3}, {0, 0, 0.1}}
 func GetGroup2AgentWithAlignment(
 	funcs agent.IExposedServerFunctions[agents.IGameAgent],
 	name string,
@@ -239,7 +243,7 @@ func createAlignmentMatrix(goodness float64, lawfulness float64) [3][3]float64 {
 			}
 			// Only adjacent cells (not diagonals for simplicity)
 			if (i == goodnessRow && (j == lawfulnessCol-1 || j == lawfulnessCol+1)) ||
-			   (j == lawfulnessCol && (i == goodnessRow-1 || i == goodnessRow+1)) {
+				(j == lawfulnessCol && (i == goodnessRow-1 || i == goodnessRow+1)) {
 				adjacentCount++
 			}
 		}
@@ -253,7 +257,7 @@ func createAlignmentMatrix(goodness float64, lawfulness float64) [3][3]float64 {
 					continue
 				}
 				if (i == goodnessRow && (j == lawfulnessCol-1 || j == lawfulnessCol+1)) ||
-				   (j == lawfulnessCol && (i == goodnessRow-1 || i == goodnessRow+1)) {
+					(j == lawfulnessCol && (i == goodnessRow-1 || i == goodnessRow+1)) {
 					matrix[i][j] = adjacentWeight
 				}
 			}
@@ -818,7 +822,7 @@ func (g2a *Group2Agent) DecideRulesRanked(voteType string, voteoptions []string)
 				// Evil agents prefer dictatorship (power concentration)
 				// Chaotic agents dislike it (against freedom)
 				score += (1.0 - g2a.Beta) * 30.0 // Evil +30
-				score -= g2a.Kappa * 20.0         // Lawful -20
+				score -= g2a.Kappa * 20.0        // Lawful -20
 			case "simple_majority":
 				// Lawful agents prefer clear rules
 				// Neutral on Good-Evil axis
@@ -964,7 +968,7 @@ func (g2a *Group2Agent) HandleRequestRoundActionMessage(msg *agents.RequestRound
 	// Only evaluate if we're the Team Leader (Controller Leader or Dictator)
 	// This matches the base handler's check
 	if (g2a.GetRoundRole() != agents.ControllerLeaderRole && g2a.GetRoundRole() != agents.DictatorRole) ||
-	   (g2a.GetRoundRole() == agents.ControllerLeaderRole && g2a.GetVotingRules() == "dictatorship") {
+		(g2a.GetRoundRole() == agents.ControllerLeaderRole && g2a.GetVotingRules() == "dictatorship") {
 		return
 	}
 
@@ -1094,7 +1098,7 @@ func (g2a *Group2Agent) adjustAlignmentForGameState() {
 		} else {
 			// I am NOT the dictator - become more submissive and calculating
 			// I need to survive under authoritarian rule
-			g2a.Kappa = math.Min(1.0, g2a.BaseKappa+0.3) // Become more Lawful (+30% compliance to avoid punishment)
+			g2a.Kappa = math.Min(1.0, g2a.BaseKappa+0.3)   // Become more Lawful (+30% compliance to avoid punishment)
 			g2a.Lambda = math.Max(0.0, g2a.BaseLambda-0.2) // Less concerned with energy (survival > efficiency)
 
 			// Evil agents plot revenge, Good agents become more selfless
@@ -1119,7 +1123,7 @@ func (g2a *Group2Agent) adjustAlignmentForGameState() {
 			g2a.Kappa = math.Min(1.0, g2a.BaseKappa+0.1) // More compliant (trust the system)
 		} else if g2a.BaseBeta < 0.4 {
 			// Evil agents HATE democracy (can't manipulate easily)
-			g2a.Tau = math.Min(20.0, g2a.BaseTau+3.0) // More chaotic/unpredictable (+3 temperature)
+			g2a.Tau = math.Min(20.0, g2a.BaseTau+3.0)     // More chaotic/unpredictable (+3 temperature)
 			g2a.Kappa = math.Max(0.0, g2a.BaseKappa-0.15) // Less compliant (system works against me)
 		}
 	}

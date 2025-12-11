@@ -42,14 +42,14 @@ func GetAllGroupGameAgents(funcs agent.IExposedServerFunctions[agents.IGameAgent
 	allAgents := []agents.IGameAgent{
 		makeAdvanced("Group1AdvancedA"),
 		makeAdvanced("Group1AdvancedB"),
-		makeAdvanced("Group1AdvancedC"),
-		makeAdvanced("Group1AdvancedD"),
-		makeAdvanced("Group1AdvancedE"),
-		makeAdvanced("Group1AdvancedF"),
-		makeAdvanced("Group1AdvancedG"),
-		makeAdvanced("Group1AdvancedH"),
-		makeAdvanced("Group1AdvancedI"),
-		makeAdvanced("Group1AdvancedJ"),
+		//makeAdvanced("Group1AdvancedC"),
+		//makeAdvanced("Group1AdvancedD"),
+		//makeAdvanced("Group1AdvancedE"),
+		//makeAdvanced("Group1AdvancedF"),
+		//makeAdvanced("Group1AdvancedG"),
+		//makeAdvanced("Group1AdvancedH"),
+		//makeAdvanced("Group1AdvancedI"),
+		//makeAdvanced("Group1AdvancedJ"),
 	}
 
 	// IMPORTANT: wire Self for messaging and polymorphic overrides

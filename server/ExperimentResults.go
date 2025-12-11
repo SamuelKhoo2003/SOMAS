@@ -15,6 +15,7 @@ type GameResult struct {
 	Won          bool
 	HeroLoot     map[string]int
 	HeroEnergy   map[string]int
+	HeroAgents   map[string]string
 	HeroOrdering []hero.HeroType
 }
 

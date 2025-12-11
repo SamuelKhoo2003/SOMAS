@@ -22,7 +22,7 @@ const (
 	TimeTileBonusMin     = 20  // Minimum number of rounds added when using a time tile
 	TimeTileBonusMax     = 60  // Maximum number of rounds added when using a time tile
 
-	DefaultWarpPairCount      = 2
+	DefaultWarpPairCount      = 4
 	DefaultEscalatorPairCount = 2
 
 	WarpMinTeleportDistance = 10

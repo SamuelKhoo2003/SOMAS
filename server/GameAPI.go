@@ -155,7 +155,6 @@ func StreamGameIteration(serv *GameServer, iteration, game, round int) error {
 		voteRule = agent.GetVotingRules()
 		lootRule = agent.GetLootRule()
 		penaltyRule = agent.GetPenaltyRules()
-		break // all agents have the same rules
 	}
 
 	GameIteration := GameIteration{

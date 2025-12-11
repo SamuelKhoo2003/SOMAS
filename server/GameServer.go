@@ -1103,6 +1103,7 @@ func (serv *GameServer) recordGameResult(gameWon bool, iterationIdx, gameIdx int
 		Won:          gameWon,
 		HeroLoot:     make(map[string]int),
 		HeroEnergy:   make(map[string]int),
+		HeroAgents:   make(map[string]string),
 		HeroOrdering: append([]hero.HeroType{}, hero.HeroTypes...),
 	}
 
@@ -1124,6 +1125,12 @@ func (serv *GameServer) recordGameResult(gameWon bool, iterationIdx, gameIdx int
 		}
 		res.HeroLoot[name] = heroLoot
 		res.HeroEnergy[name] = heroEnergy
+
+		if ag := serv.GetGameAgentWithHero(ht); ag != nil {
+			res.HeroAgents[name] = ag.GetName()
+		} else {
+			res.HeroAgents[name] = ""
+		}
 	}
 
 	serv.gameResults = append(serv.gameResults, res)
@@ -1392,12 +1399,15 @@ func makeGameServerWithConfig(iterations, gamesPerIteration int, connectSocket b
 	heroNames := [4]hero.HeroType{hero.Dwarf, hero.Elf, hero.Troll, hero.Orc}
 
 	allAgents := group1.GetAllGroupGameAgents(serv)
-	allAgentsIgnoreTemp := append(allAgents, group2.GetAllGroupGameAgents(serv)...)
-	allAgentsIgnoreTemp = append(allAgents, group3.GetAllGroupGameAgents(serv)...)
+	//allAgentsIgnoreTemp := append(allAgents, group2.GetAllGroupGameAgents(serv)...)
+	//allAgentsIgnoreTemp = append(allAgents, group3.GetAllGroupGameAgents(serv)...)
 
-	if len(allAgentsIgnoreTemp) > 4 {
-		fmt.Println("Temporarily removed for testing")
-	}
+	//if len(allAgentsIgnoreTemp) > 4 {
+	//	fmt.Println("Temporarily removed for testing")
+	//}
+
+	allAgents = append(allAgents, group2.GetAllGroupGameAgents(serv)...)
+	allAgents = append(allAgents, group3.GetAllGroupGameAgents(serv)...)
 
 	// Each group returns at least 1 agent
 	// If an extra one is required, we take the default agent

@@ -51,7 +51,7 @@ type Group1Agent struct {
 	Phase1ExploreProb float64 `json:"-"`
 
 	// --- Trust System ---
-	TrustScores map[string]float64             `json:"-"` // trust scores for other agents
+	TrustScores map[string]float64             // trust scores for other agents
 	PastGoals   map[hero.HeroType][][]HeroGoal `json:"-"` // past inferred goals for our heroes
 
 	// --- Mall navigation memory (local to this agent) ---

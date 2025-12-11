@@ -302,6 +302,13 @@ func (g3a *Group3Agent) BuildProposalsFor() []agents.RoundAction {
 
 	// Return the number of expected proposals, or as many as possible if less
 	expectedPropsals := g3a.ChairExpectedActionProposals
+
+	if g3a.GetVotingRules() == "dictatorship" || g3a.GetVotingRules() == "simple_majority" {
+		if len(rankedValidUnvisitedScores) > 0 {
+			return rankedValidUnvisitedScores[0:1]
+		}
+	}
+
 	return rankedValidUnvisitedScores[0:min(expectedPropsals, len(rankedValidUnvisitedScores))]
 }
 
