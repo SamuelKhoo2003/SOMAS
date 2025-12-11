@@ -220,10 +220,6 @@ func (serv *GameServer) ActiveAgents() []agents.IGameAgent {
 
 // This function executes Phase 3 of a iteration, where each call of runRound happens at
 func (serv *GameServer) runRound() bool {
-	for _, ag := range serv.GetPlayingAgentsMap() {
-		ag.StartOfRound()
-	}
-
 	serv.UpdateAgentValidActions()
 	actionExecuted := serv.RunAction()
 
@@ -546,6 +542,7 @@ func (serv *GameServer) RunAction() bool {
 
 	for _, ag := range agentsMap {
 		ag.StartRound()
+		ag.StartOfRound() // Schedule override for per-group implementation
 	}
 
 	for _, ag := range agentsMap {
