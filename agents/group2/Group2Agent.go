@@ -360,12 +360,57 @@ func (g2a *Group2Agent) BuildProposalsFor() []agents.RoundAction {
 	}
 
 	// Build ranked proposals
+	// Trim list to satisfy chair-side validation for each voting rule:
+	// - ranked_choice: up to 4 ranked actions
+	// - simple_majority/dictatorship/other: exactly 1 action
+	limit := len(pairs)
+	switch g2a.VotingRules {
+	case "ranked_choice":
+		if limit > 4 {
+			limit = 4
+		}
+	default:
+		limit = 1
+	}
+
+	// Goodness-targeted window selection:
+	// - Beta=1   -> take highest-utility window
+	// - Beta=0   -> take lowest-utility window
+	// - Beta=0.5 -> take middle window
+	// Works for any limit (1 for majority/dictatorship, up to 4 for ranked choice).
+	if limit < len(pairs) {
+		// Map Beta (0..1) to target index in sorted list (0=best, len-1=worst)
+		target := int(math.Round((1.0 - g2a.Beta) * float64(len(pairs)-1)))
+
+		// Center a window of size limit around target, clamped to bounds
+		start := target - (limit-1)/2
+		if start < 0 {
+			start = 0
+		}
+		if start+limit > len(pairs) {
+			start = len(pairs) - limit
+		}
+
+		pairs = pairs[start : start+limit]
+	} else if limit >= len(pairs) && g2a.Beta < 0.5 {
+		// If we wanted more actions than available (e.g., limit=4 but only 3 exist) and agent skews evil,
+		// flip ordering to bias toward lower-utility actions as a heuristic.
+		for i, j := 0, len(pairs)-1; i < j; i, j = i+1, j-1 {
+			pairs[i], pairs[j] = pairs[j], pairs[i]
+		}
+	}
+
 	proposals := make([]agents.RoundAction, len(pairs))
 	for i, pair := range pairs {
 		proposals[i] = agents.RoundAction{
 			Action:   pair.action,
 			HeroType: ht,
 		}
+	}
+
+	// Decide whether to spend energy to participate this round
+	if !g2a.ShouldParticipate(len(proposals)) {
+		return []agents.RoundAction{}
 	}
 
 	return proposals
