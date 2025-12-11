@@ -10,10 +10,9 @@ import (
 // You can change the function to return all the agents you need
 func GetAllGroupGameAgents(funcs agent.IExposedServerFunctions[agents.IGameAgent]) []agents.IGameAgent {
 	// Add Agents to the slice here
+	// Using the new API to create agents with proper alignment initialization
 	allAgents := []agents.IGameAgent{
-		&Group2Agent{
-			BaseGameAgent: agents.GetBaseGameAgent(funcs, "Group2Agent1"),
-		},
+		GetLawfulGoodAgent(funcs, "Group2Agent1"),
 	}
 
 	// DO NOT MODIFY BELOW THIS LINE
