@@ -420,26 +420,29 @@ func (g2a *Group2Agent) AcceptOrRejectWinningAction(winningAction agents.RoundAc
 
 // ShouldParticipate determines if the agent should spend energy to vote this round
 // Overrides BaseGameAgent's default behavior to implement strategic energy conservation
-// Considers: voting cost, action importance, alignment, and current energy state
+// Phase 1 & 2: Returns false (no hero assigned yet) - opts out of optional votes to save energy
+// Phase 3: Uses strategic decision-making based on proposal importance, alignment, and energy
 func (g2a *Group2Agent) ShouldParticipate(cost int) bool {
-	role := g2a.GetRoundRole()
+	// Distinguish phases using GameState
+	// GameState.AgentToHeroMap is only set at the start of Phase 3 (in RunAction)
+	gameState := g2a.GetGameState()
 
-	// Dictator role (Phase 2): mandatory, forced to participate
-	if role == agents.DictatorRole {
-		g2a.trackParticipation(true, cost)
-		return true
-	}
+	if gameState.AgentToHeroMap == nil {
+		// Phase 1 & 2: GameState not set yet
+		// Exception: Dictator role (Phase 2) is MANDATORY
+		role := g2a.GetRoundRole()
+		if role == agents.DictatorRole {
+			g2a.trackParticipation(true, cost)
+			return true
+		}
 
-	// Phase 1 & 2 roles: NEVER participate in optional votes (save energy)
-	if role == agents.ChairRole || role == agents.VoterRole ||
-	   role == agents.ControllerLeaderRole || role == agents.ControllerRole {
-		// Opt out of all Phase 1 & 2 optional votes
+		// All other Phase 1 & 2 optional votes: opt out to save energy
 		g2a.trackParticipation(false, cost)
 		return false
 	}
 
-	// Phase 3 voting: Use strategic decision-making
-	// (This is for action proposal voting in Phase 3)
+	// Phase 3: Use strategic decision-making below
+
 	h := g2a.GetAssignedHero()
 	if h == nil || h.HasExited() {
 		g2a.trackParticipation(false, cost)
