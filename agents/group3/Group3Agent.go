@@ -16,11 +16,11 @@ type Group3Agent struct {
 	*agents.BaseGameAgent
 
 	// Agents <--> Hero helper fields
-	AgentList       []string
-	heroToAgentID   map[hero.HeroType]string
-	prevAgentToHero map[string]hero.IHero
+	AgentList       []string                 `json:"-"`
+	heroToAgentID   map[hero.HeroType]string `json:"-"`
+	prevAgentToHero map[string]hero.IHero    `json:"-"`
 
-	agentScores map[string]int
+	agentScores map[string]int `json:"-"`
 
 	// Hero Outlook: trust score for each agentID (–1 to +1)
 	Outlook map[string]float64
@@ -29,14 +29,14 @@ type Group3Agent struct {
 	Impact map[string][]float64
 
 	// Previous agent contributions
-	LastTurnContributions map[string]float64
+	LastTurnContributions map[string]float64 `json:"-"`
 
 	// Our weights
-	Params LearningParams
+	Params LearningParams `json:"-"`
 
 	// Track our tiles
-	VisitedTiles []*infra.Tile
-	LastTile     *infra.Tile
+	VisitedTiles []*infra.Tile `json:"-"`
+	LastTile     *infra.Tile   `json:"-"`
 }
 
 // ============================================================
