@@ -20,16 +20,16 @@ type Group2Agent struct {
 	AlignmentMatrix [3][3]float64
 
 	// Base behavioral parameters (calculated from alignment matrix)
-	BaseBeta   float64 // Base prosociality: weighted sum over Good-Neutral-Evil axis
-	BaseKappa  float64 // Base compliance: weighted sum over Lawful-Neutral-Chaotic axis
-	BaseTau    float64 // Base temperature: controls randomness in action selection (softmax)
-	BaseLambda float64 // Base energy cost weight: how much to penalize energy costs
+	BaseBeta   float64 `json:"-"` // Base prosociality: weighted sum over Good-Neutral-Evil axis
+	BaseKappa  float64 `json:"-"` // Base compliance: weighted sum over Lawful-Neutral-Chaotic axis
+	BaseTau    float64 `json:"-"` // Base temperature: controls randomness in action selection (softmax)
+	BaseLambda float64 `json:"-"` // Base energy cost weight: how much to penalize energy costs
 
 	// Situational behavioral parameters (adjusted based on game rules and role)
-	Beta   float64 // Current prosociality (may be adjusted from BaseBeta)
-	Kappa  float64 // Current compliance (may be adjusted from BaseKappa)
-	Tau    float64 // Current temperature (may be adjusted from BaseTau)
-	Lambda float64 // Current energy cost weight (may be adjusted from BaseLambda)
+	Beta   float64 `json:"-"` // Current prosociality (may be adjusted from BaseBeta)
+	Kappa  float64 `json:"-"` // Current compliance (may be adjusted from BaseKappa)
+	Tau    float64 `json:"-"` // Current temperature (may be adjusted from BaseTau)
+	Lambda float64 `json:"-"` // Current energy cost weight (may be adjusted from BaseLambda)
 
 	// Social Credit System - tracks morality/trustworthiness of other agents
 	// Higher score = more moral/trustworthy
@@ -41,8 +41,13 @@ type Group2Agent struct {
 	AllVisitedTiles map[infra.Position]int `json:"-"`
 
 	// Voting Strategy - tracks participation decisions to conserve energy
-	VotingParticipationHistory []bool // Track recent participation decisions
-	LastVotingCost             int    // Remember last vote cost
+	VotingParticipationHistory   []bool // Track recent participation decisions
+	LastVotingCost               int    // Remember last vote cost
+	ConsecutiveNonParticipations int    `json:"-"` // Count consecutive rounds without participation
+
+	// Escalator/Layer Movement Memory - prevent looping
+	LastLayer        int `json:"-"` // Track previous layer to detect oscillation
+	LayerChangeCount int `json:"-"` // Count consecutive layer changes
 }
 
 // ============================================================================
@@ -75,12 +80,15 @@ func GetGroup2Agent(
 	alignmentMatrix := createAlignmentMatrix(goodness, lawfulness)
 
 	agent := &Group2Agent{
-		BaseGameAgent:              agents.GetBaseGameAgent(funcs, name),
-		AlignmentMatrix:            alignmentMatrix,
-		SocialCreditScores:         make(map[string]float64),
-		AllVisitedTiles:            make(map[infra.Position]int),
-		VotingParticipationHistory: make([]bool, 0),
-		LastVotingCost:             0,
+		BaseGameAgent:                agents.GetBaseGameAgent(funcs, name),
+		AlignmentMatrix:              alignmentMatrix,
+		SocialCreditScores:           make(map[string]float64),
+		AllVisitedTiles:              make(map[infra.Position]int),
+		VotingParticipationHistory:   make([]bool, 0),
+		LastVotingCost:               0,
+		ConsecutiveNonParticipations: 0,
+		LastLayer:                    0,
+		LayerChangeCount:             0,
 	}
 
 	// Compute and cache base parameters from alignment matrix
@@ -119,12 +127,15 @@ func GetGroup2AgentWithAlignment(
 	alignmentMatrix [3][3]float64,
 ) *Group2Agent {
 	agent := &Group2Agent{
-		BaseGameAgent:              agents.GetBaseGameAgent(funcs, name),
-		AlignmentMatrix:            alignmentMatrix,
-		SocialCreditScores:         make(map[string]float64),
-		AllVisitedTiles:            make(map[infra.Position]int),
-		VotingParticipationHistory: make([]bool, 0),
-		LastVotingCost:             0,
+		BaseGameAgent:                agents.GetBaseGameAgent(funcs, name),
+		AlignmentMatrix:              alignmentMatrix,
+		SocialCreditScores:           make(map[string]float64),
+		AllVisitedTiles:              make(map[infra.Position]int),
+		VotingParticipationHistory:   make([]bool, 0),
+		LastVotingCost:               0,
+		ConsecutiveNonParticipations: 0,
+		LastLayer:                    0,
+		LayerChangeCount:             0,
 	}
 
 	// Compute and cache base parameters from alignment matrix
@@ -274,6 +285,9 @@ func createAlignmentMatrix(goodness float64, lawfulness float64) [3][3]float64 {
 // StartRound is called at the start of Phase 3 (after Phase 1 & 2 rules have been decided)
 // We use this to adjust alignment based on the decided game rules ONCE per round
 func (g2a *Group2Agent) StartRound() {
+	// Track escalator usage and layer changes to prevent looping
+	g2a.trackEscalatorUsage()
+
 	// Log base alignment before adjustment
 	fmt.Printf("[%s] StartRound - Base alignment: Beta=%.2f, Kappa=%.2f, Tau=%.2f, Lambda=%.2f\n",
 		g2a.GetName(), g2a.BaseBeta, g2a.BaseKappa, g2a.BaseTau, g2a.BaseLambda)
@@ -311,9 +325,24 @@ func (g2a *Group2Agent) BuildProposalsFor() []agents.RoundAction {
 	validActionMap := g2a.GetValidActions()
 	validActions := validActionMap[ht]
 
-	if len(validActions) == 0 {
+	// Filter out NoAction from proposals unless it's the ONLY option
+	// NoAction causes the server to return false in executeWinningAction, leading to voting deadlock
+	// The server safeguard adds NoAction to validActions, but we should never actually propose it
+	filteredActions := make([]infra.Action, 0, len(validActions))
+	for _, action := range validActions {
+		if action != infra.NoAction {
+			filteredActions = append(filteredActions, action)
+		}
+	}
+
+	// If filtering removed everything, we have no real actions to propose
+	if len(filteredActions) == 0 {
+		fmt.Printf("[%s] Only NoAction available - skipping proposals\n", g2a.GetName())
 		return []agents.RoundAction{}
 	}
+
+	// Use filtered actions instead of validActions for utility calculation
+	validActions = filteredActions
 
 	// Calculate utilities using shared helper function
 	utilities := g2a.calculateActionUtilities(validActions, ht)
@@ -377,31 +406,12 @@ func (g2a *Group2Agent) BuildProposalsFor() []agents.RoundAction {
 		limit = 1
 	}
 
-	// Goodness-targeted window selection:
-	// - Beta=1   -> take highest-utility window
-	// - Beta=0   -> take lowest-utility window
-	// - Beta=0.5 -> take middle window
-	// Works for any limit (1 for majority/dictatorship, up to 4 for ranked choice).
+	// Proposal selection: Always take the highest utility actions
+	// Evil agents already have low social utility and high individual utility baked into their utilities
+	// So taking top actions by total utility naturally gives them selfish but smart moves
 	if limit < len(pairs) {
-		// Map Beta (0..1) to target index in sorted list (0=best, len-1=worst)
-		target := int(math.Round((1.0 - g2a.Beta) * float64(len(pairs)-1)))
-
-		// Center a window of size limit around target, clamped to bounds
-		start := target - (limit-1)/2
-		if start < 0 {
-			start = 0
-		}
-		if start+limit > len(pairs) {
-			start = len(pairs) - limit
-		}
-
-		pairs = pairs[start : start+limit]
-	} else if limit >= len(pairs) && g2a.Beta < 0.5 {
-		// If we wanted more actions than available (e.g., limit=4 but only 3 exist) and agent skews evil,
-		// flip ordering to bias toward lower-utility actions as a heuristic.
-		for i, j := 0, len(pairs)-1; i < j; i, j = i+1, j-1 {
-			pairs[i], pairs[j] = pairs[j], pairs[i]
-		}
+		// Take the top 'limit' actions by utility
+		pairs = pairs[0:limit]
 	}
 
 	proposals := make([]agents.RoundAction, len(pairs))
@@ -412,7 +422,21 @@ func (g2a *Group2Agent) BuildProposalsFor() []agents.RoundAction {
 		}
 	}
 
+	// DEADLOCK PREVENTION: Check if we must participate
+	// Track participation in BuildProposalsFor since this is where we decide to return empty proposals
+	gameState := g2a.GetGameState()
+	isPhase3 := gameState.AgentToHeroMap != nil
+
+	// In Phase 3, force participation after 4 consecutive non-participations
+	if isPhase3 && g2a.ConsecutiveNonParticipations >= 4 {
+		fmt.Printf("[%s] FORCED PARTICIPATION in BuildProposalsFor after %d consecutive non-participations\n",
+			g2a.GetName(), g2a.ConsecutiveNonParticipations)
+		g2a.trackParticipation(true, len(proposals))
+		return proposals
+	}
+
 	// Decide whether to spend energy to participate this round
+	// ShouldParticipate handles tracking via trackParticipation()
 	if !g2a.ShouldParticipate(len(proposals)) {
 		return []agents.RoundAction{}
 	}
@@ -486,20 +510,15 @@ func (g2a *Group2Agent) ShouldParticipate(cost int) bool {
 		}
 
 		// All other Phase 1 & 2 optional votes: decide based on chaos (inverse of Kappa)
-		// Lawful agents (high Kappa ≈ 1): Almost never participate (conserve energy strategically)
-		// Chaotic agents (low Kappa ≈ 0): Higher chance to participate randomly (unpredictable)
-		// Formula: participation_probability = (1 - Kappa) with random variation
-		// Expected value = (1 - Kappa), so Lawful=0% chance, Chaotic=100% chance on average
-		chaosLevel := 1.0 - g2a.Kappa
-		participationProbability := chaosLevel * rand.Float64()
+		// Expected value = (Kappa), so Lawful=100% chance, Chaotic=0% chance on average
+		chaosLevel := g2a.Kappa
+		participationProbability := chaosLevel
 
 		// Make probabilistic decision
 		participate := rand.Float64() < participationProbability
 		g2a.trackParticipation(participate, cost)
 		return participate
 	}
-
-	// Phase 3: Use strategic decision-making below
 
 	h := g2a.GetAssignedHero()
 	if h == nil || h.HasExited() {
@@ -513,22 +532,29 @@ func (g2a *Group2Agent) ShouldParticipate(cost int) bool {
 		return false
 	}
 
-	// Edge case 4: Critical situation - always participate if any hero is in danger
-	// Check all visible heroes for low energy states
-	visibleEnergy := g2a.GetVisibleHeroEnergy()
-	for _, energy := range visibleEnergy {
-		if energy <= 5 && energy > 0 {
-			// Emergency - need coordination to help struggling heroes
-			g2a.trackParticipation(true, cost)
-			return true
+	// Edge case: Critical situation - participate if any hero is in danger AND we have energy to spare
+	// Only help others if we're not struggling ourselves
+	// Energy buffer scales with goodness: Good agents help with less buffer, evil agents need more
+	// Beta=1.0 (good): buffer = 5 (willing to help)
+	// Beta=0.5 (neutral): buffer = 15
+	// Beta=0.1 (evil): buffer = 27 (very reluctant to help)
+	helpEnergyBuffer := float64(cost) + 5.0 + (1.0-g2a.Beta)*25.0
+	if float64(currentEnergy) > helpEnergyBuffer {
+		visibleEnergy := g2a.GetVisibleHeroEnergy()
+		for _, energy := range visibleEnergy {
+			if energy <= 5 && energy > 0 {
+				// Emergency - need coordination to help struggling heroes, but only if we can afford it
+				g2a.trackParticipation(true, cost)
+				return true
+			}
 		}
 	}
 
 	// Calculate proposal importance (0.0 = unimportant, 1.0 = critical)
 	proposalImportance := g2a.calculateProposalImportance()
 
-	// Edge case 5: High-value proposals - always participate if critically important
-	if proposalImportance > 0.85 {
+	// Edge case: High-value proposals - always participate if critically important
+	if proposalImportance > 0.90 {
 		g2a.trackParticipation(true, cost)
 		return true
 	}
@@ -539,9 +565,9 @@ func (g2a *Group2Agent) ShouldParticipate(cost int) bool {
 	//                     + energy_weight × energy_factor
 
 	// Weights
-	const importanceWeight = 0.5
-	const alignmentWeight = 0.3
-	const energyWeight = 0.2
+	const importanceWeight = 0.4
+	const alignmentWeight = 0.1
+	const energyWeight = 0.5
 
 	// Factor 1: Proposal importance (already calculated)
 	importanceFactor := proposalImportance
@@ -1320,20 +1346,16 @@ func (g2a *Group2Agent) calculateActionUtilities(actions []infra.Action, heroTyp
 
 // estimateSocialUtility estimates the collective value of an action
 // This considers how beneficial the action is for the group
-// GOOD ACTIONS: Moving heroes to unvisited tiles (exploration helps everyone)
-// EVIL ACTIONS: Moving heroes to visited tiles (wasting team resources)
+// Priority: 1) Survival (exits with enough energy), 2) Time extension, 3) Loot, 4) Exploration
 func (g2a *Group2Agent) estimateSocialUtility(action infra.Action, heroType hero.HeroType) float64 {
-	// Social utility is based on:
-	// 1. Movement towards exits (benefits everyone)
-	// 2. Visiting shops for energy (maintains team health)
-	// 3. Efficient exploration (reveals new information)
-
 	h := g2a.GetAssignedHero()
 	if h == nil {
 		return 0.0
 	}
 
 	utility := 0.0
+	currentEnergy := h.GetEnergy()
+	currentPos := h.GetPos()
 
 	// Decode direction from action
 	dir := infra.NoDirection
@@ -1346,45 +1368,194 @@ func (g2a *Group2Agent) estimateSocialUtility(action infra.Action, heroType hero
 		dir = infra.East
 	case infra.MoveWest:
 		dir = infra.West
+	case infra.AddTime:
+		// Adding time is very beneficial for group survival
+		// Priority scales with urgency: less time remaining = higher priority
+		roundsLeft := float64(g2a.RoundsRemaining)
+
+		// Urgent thresholds
+		if roundsLeft <= 10 {
+			return 80.0 // CRITICAL: less than 10 rounds left!
+		} else if roundsLeft <= 20 {
+			return 60.0 // VERY HIGH: less than 20 rounds
+		} else if roundsLeft <= 40 {
+			return 40.0 // HIGH: less than 40 rounds
+		} else {
+			return 25.0 // MEDIUM: plenty of time, but still valuable
+		}
 	case infra.ExploreMall:
-		// Exploring helps discover resources for everyone
-		return 8.0
+		// Check if we're standing on an unexplored (locked) SearchTile
+		gameState := g2a.GetGameState()
+
+		// Check if current position matches any searchable (locked) tiles
+		for _, tile := range gameState.Tiles.SearchableTiles {
+			if tile.Pos == currentPos && tile.Layer == h.GetLayer() {
+				// Standing on an unexplored SearchTile - VERY high priority to unlock it!
+				return 40.0
+			}
+		}
+
+		// Not on an unexplored search tile, exploring is lower priority
+		return 5.0
 	case infra.UseEscalator:
-		// Using escalator helps team progress to new layers
-		return 6.0
+		// Check if we're oscillating between layers (going up/down repeatedly)
+		if g2a.LayerChangeCount >= 3 {
+			// Changed layers 3+ times recently - likely stuck in loop
+			return -40.0
+		}
+
+		// Deprioritize elevators/escalators - they consume energy without guaranteed benefit
+		return 8.0
 	case infra.NoAction:
-		return -5.0 // Doing nothing has negative social value
+		return -20.0 // Doing nothing wastes time
 	}
 
 	if dir == infra.NoDirection {
 		return 0.0
 	}
 
-	currentPos := h.GetPos()
 	newPos := g2a.calculateNewPosition(currentPos, dir)
 
-	// ALIGNMENT-BASED EVALUATION: Good vs Evil dimension
-	// GOOD: Moving to unvisited tiles (helps team explore efficiently)
-	// EVIL: Moving to visited tiles (wastes team energy on redundant exploration)
-	if g2a.IsUnexploredTile(newPos) {
-		// GOOD ACTION: Exploring new territory benefits the team
-		utility += 15.0
-	} else {
-		// EVIL ACTION: Revisiting known tiles wastes team resources
-		visitCount := g2a.GetVisitCount(newPos)
-		utility -= float64(visitCount) * 3.0 // Penalty scales with visit count
+	// PRIORITY 1: SURVIVAL - Get to exits before running out of energy
+	nearestExit := g2a.getNearestExit(currentPos, h.GetLayer())
+	if nearestExit != nil {
+		currentDistToExit := g2a.distance(currentPos, nearestExit.Pos)
+		newDistToExit := g2a.distance(newPos, nearestExit.Pos)
+
+		// Calculate if we have enough energy to reach exit from current position
+		// Add safety margin to account for unexpected detours
+		energyMargin := float64(currentEnergy) - float64(currentDistToExit)*2
+
+		// CRITICAL: Start heading to exit much earlier to ensure survival
+		// Increased thresholds and utilities to make agents more energy-aware
+		if energyMargin < 15.0 {
+			// Emergency mode: must reach exit NOW
+			if newDistToExit < currentDistToExit {
+				utility += 100.0 // MAXIMUM priority - survival is paramount
+			} else {
+				utility -= 80.0 // SEVERE penalty for moving away from exit
+			}
+		} else if energyMargin < 25.0 {
+			// Warning mode: should start heading to exit
+			if newDistToExit < currentDistToExit {
+				utility += 70.0 // Very high priority
+			} else {
+				utility -= 50.0 // Strong penalty for moving away
+			}
+		} else if energyMargin < 35.0 {
+			// Caution mode: begin prioritizing exit over exploration
+			if newDistToExit < currentDistToExit {
+				utility += 40.0 // High priority
+			} else {
+				utility -= 25.0 // Moderate penalty
+			}
+		} else {
+			// Safe mode: still reward exit movement
+			if newDistToExit < currentDistToExit {
+				utility += 15.0
+			} else {
+				utility -= 8.0
+			}
+		}
 	}
 
-	// Reward movement towards known exits (benefits team escape)
-	if nearestExit := g2a.getNearestExit(currentPos, h.GetLayer()); nearestExit != nil {
-		currentDist := g2a.distance(currentPos, nearestExit.Pos)
-		newDist := g2a.distance(newPos, nearestExit.Pos)
-
-		if newDist < currentDist {
-			utility += 10.0 // Moving towards exit is socially beneficial
-		} else {
-			utility -= 5.0 // Moving away from exit is less beneficial
+	// PRIORITY 2: TIME EXTENSION - Critical for team survival
+	gameState := g2a.GetGameState()
+	if len(gameState.Tiles.UnusedTimeTiles) > 0 {
+		var nearestTimeTile *infra.Tile
+		minDist := math.MaxInt
+		for _, tile := range gameState.Tiles.UnusedTimeTiles {
+			dist := g2a.distance(currentPos, tile.Pos)
+			if dist < minDist {
+				minDist = dist
+				nearestTimeTile = tile
+			}
 		}
+
+		if nearestTimeTile != nil {
+			currentDistToTime := g2a.distance(currentPos, nearestTimeTile.Pos)
+			newDistToTime := g2a.distance(newPos, nearestTimeTile.Pos)
+
+			// Time is CRITICAL - more time means more chances for everyone to escape and collect loot
+			if newDistToTime < currentDistToTime {
+				utility += 30.0 // Very high priority
+			} else {
+				utility -= 12.0
+			}
+		}
+	}
+
+	// PRIORITY 2.5: SEARCH TILES - Unlock new regions to find more resources
+	// SearchableTiles are locked search tiles that we can explore
+	if len(gameState.Tiles.SearchableTiles) > 0 {
+		var nearestSearchTile *infra.Tile
+		minDist := math.MaxInt
+		for _, tile := range gameState.Tiles.SearchableTiles {
+			// Only consider search tiles on our current layer
+			if tile.Layer == h.GetLayer() {
+				dist := g2a.distance(currentPos, tile.Pos)
+				if dist < minDist {
+					minDist = dist
+					nearestSearchTile = tile
+				}
+			}
+		}
+
+		if nearestSearchTile != nil {
+			currentDistToSearch := g2a.distance(currentPos, nearestSearchTile.Pos)
+			newDistToSearch := g2a.distance(newPos, nearestSearchTile.Pos)
+
+			// Only prioritize if we have PLENTY of energy to explore and return safely
+			if nearestExit != nil {
+				currentDistToExit := g2a.distance(currentPos, nearestExit.Pos)
+				energyMargin := float64(currentEnergy) - float64(currentDistToExit)*2
+
+				// Require more energy margin before exploring (increased from 20 to 35)
+				if energyMargin > 35.0 { // Very safe to explore
+					// Moving towards SearchTile is good - unlocks new regions
+					if newDistToSearch < currentDistToSearch {
+						utility += 20.0 // Medium-high priority
+					} else if currentDistToSearch <= 3 {
+						// Very close to SearchTile - penalize moving away
+						utility -= 15.0
+					}
+				}
+			}
+		}
+	}
+
+	// PRIORITY 3: LOOT - Collect resources when safe
+	if len(gameState.Tiles.UnlootedShops) > 0 {
+		nearestShop := g2a.getNearestShop(currentPos)
+		if nearestShop != nil {
+			currentDistToShop := g2a.distance(currentPos, nearestShop.Pos)
+			newDistToShop := g2a.distance(newPos, nearestShop.Pos)
+
+			// Only prioritize shops if we have enough energy to get there AND return to exit
+			if nearestExit != nil {
+				distShopToExit := g2a.distance(nearestShop.Pos, nearestExit.Pos)
+				energyNeeded := currentDistToShop + distShopToExit
+
+				// Require much more energy buffer before looting (increased from +15 to +30)
+				if float64(currentEnergy) > float64(energyNeeded)+30.0 {
+					// Very safe to go for loot
+					if newDistToShop < currentDistToShop {
+						utility += 18.0
+					} else {
+						utility -= 7.0
+					}
+				}
+			}
+		}
+	}
+
+	// PRIORITY 4: EXPLORATION - Only when safe and resources collected
+	// Strong penalty for revisiting to prevent oscillation
+	if g2a.IsUnexploredTile(newPos) {
+		utility += 8.0
+	} else {
+		visitCount := g2a.GetVisitCount(newPos)
+		utility -= float64(visitCount) * 15.0 // Strong penalty to prevent back-and-forth
 	}
 
 	return utility
@@ -1392,8 +1563,7 @@ func (g2a *Group2Agent) estimateSocialUtility(action infra.Action, heroType hero
 
 // estimateIndividualUtility estimates the personal value of an action
 // This considers selfish benefits like personal energy, loot, and survival
-// GOOD (from individual perspective): I explore new tiles to help the team
-// EVIL (from individual perspective): I explore new tiles for MYSELF, but want others to waste energy on visited tiles
+// Priority: 1) Personal survival (exits), 2) Time/Loot for self, 3) Exploration
 func (g2a *Group2Agent) estimateIndividualUtility(action infra.Action, heroType hero.HeroType) float64 {
 	h := g2a.GetAssignedHero()
 	if h == nil {
@@ -1401,6 +1571,8 @@ func (g2a *Group2Agent) estimateIndividualUtility(action infra.Action, heroType 
 	}
 
 	utility := 0.0
+	currentEnergy := h.GetEnergy()
+	currentPos := h.GetPos()
 
 	// Decode direction from action
 	dir := infra.NoDirection
@@ -1413,21 +1585,53 @@ func (g2a *Group2Agent) estimateIndividualUtility(action infra.Action, heroType 
 		dir = infra.East
 	case infra.MoveWest:
 		dir = infra.West
+	case infra.AddTime:
+		// Personal benefit from time extension (more time to loot!)
+		// Priority scales with urgency: less time remaining = higher priority
+		roundsLeft := float64(g2a.RoundsRemaining)
+
+		// Urgent thresholds (slightly lower than social since it's selfish)
+		if roundsLeft <= 10 {
+			return 70.0 // CRITICAL: less than 10 rounds left!
+		} else if roundsLeft <= 20 {
+			return 50.0 // VERY HIGH: less than 20 rounds
+		} else if roundsLeft <= 40 {
+			return 35.0 // HIGH: less than 40 rounds
+		} else {
+			return 20.0 // MEDIUM: plenty of time, but still valuable
+		}
 	case infra.ExploreMall:
+		// Check if we're standing on an UNLOCKED SearchTile (one that hasn't been explored yet)
+		gameState := g2a.GetGameState()
+
+		// Check if current position matches any searchable (locked) tiles
+		for _, tile := range gameState.Tiles.SearchableTiles {
+			if tile.Pos == currentPos && tile.Layer == h.GetLayer() {
+				// Standing on an unexplored SearchTile - VERY high priority for personal gain!
+				// Unlocking new regions means more loot opportunities for me
+				return 55.0
+			}
+		}
+
 		// Personal benefit from finding new tiles/resources
-		return 5.0
-	case infra.UseEscalator:
-		// Personal benefit from accessing new layer
 		return 4.0
+	case infra.UseEscalator:
+		// Check if we're oscillating between layers (going up/down repeatedly)
+		if g2a.LayerChangeCount >= 3 {
+			// Changed layers 3+ times recently - likely stuck in loop
+			return -40.0
+		}
+
+		// Deprioritize - risky energy expenditure
+		return -5.0
 	case infra.NoAction:
-		return -2.0 // Small negative for doing nothing
+		return -18.0 // Wasting time is bad for personal gain
 	}
 
 	if dir == infra.NoDirection {
 		return 0.0
 	}
 
-	currentPos := h.GetPos()
 	newPos := g2a.calculateNewPosition(currentPos, dir)
 
 	// Check if this action is for MY hero or someone else's hero
@@ -1435,45 +1639,158 @@ func (g2a *Group2Agent) estimateIndividualUtility(action infra.Action, heroType 
 	isMyHero := (heroType == myHeroType)
 
 	if isMyHero {
-		// For MY hero: Always prefer exploring new tiles (selfish discovery)
-		if g2a.IsUnexploredTile(newPos) {
-			// I want to explore new territory to find loot/resources for MYSELF
-			utility += 12.0
-		} else {
-			// I don't want to waste MY energy revisiting tiles
-			utility += 1.0
+		// PRIORITY 1: PERSONAL SURVIVAL - Must escape alive
+		nearestExit := g2a.getNearestExit(currentPos, h.GetLayer())
+		if nearestExit != nil {
+			currentDistToExit := g2a.distance(currentPos, nearestExit.Pos)
+			newDistToExit := g2a.distance(newPos, nearestExit.Pos)
+			energyMargin := float64(currentEnergy) - float64(currentDistToExit)*2
+
+			// Personal survival is paramount - be even MORE cautious than social utility
+			// Selfish agents prioritize their own survival above all else
+			if energyMargin < 15.0 {
+				// EMERGENCY: I must get to exit NOW
+				if newDistToExit < currentDistToExit {
+					utility += 120.0 // EXTREME priority for selfish survival
+				} else {
+					utility -= 100.0 // EXTREME penalty for moving away
+				}
+			} else if energyMargin < 25.0 {
+				// WARNING: Should start heading out immediately
+				if newDistToExit < currentDistToExit {
+					utility += 80.0 // Very high priority
+				} else {
+					utility -= 60.0 // Strong penalty
+				}
+			} else if energyMargin < 35.0 {
+				// CAUTION: Begin heading toward exit
+				if newDistToExit < currentDistToExit {
+					utility += 50.0 // High priority
+				} else {
+					utility -= 30.0 // Moderate penalty
+				}
+			} else {
+				// SAFE: Exit is always good
+				if newDistToExit < currentDistToExit {
+					utility += 18.0
+				} else {
+					utility -= 10.0
+				}
+			}
 		}
+
+		// PRIORITY 2: TIME & LOOT - Personal resource gain when safe
+		gameState := g2a.GetGameState()
+
+		// Time tiles benefit me personally by extending my shopping time
+		if len(gameState.Tiles.UnusedTimeTiles) > 0 {
+			var nearestTimeTile *infra.Tile
+			minDist := math.MaxInt
+			for _, tile := range gameState.Tiles.UnusedTimeTiles {
+				dist := g2a.distance(currentPos, tile.Pos)
+				if dist < minDist {
+					minDist = dist
+					nearestTimeTile = tile
+				}
+			}
+
+			if nearestTimeTile != nil {
+				currentDistToTime := g2a.distance(currentPos, nearestTimeTile.Pos)
+				newDistToTime := g2a.distance(newPos, nearestTimeTile.Pos)
+
+				if newDistToTime < currentDistToTime {
+					utility += 25.0
+				} else {
+					utility -= 10.0
+				}
+			}
+		}
+
+		// PRIORITY 2.5: SEARCH TILES - Unlock new regions for MORE LOOT!
+		// From a selfish perspective, unlocking regions means more shops/time tiles for me
+		if len(gameState.Tiles.SearchableTiles) > 0 {
+			var nearestSearchTile *infra.Tile
+			minDist := math.MaxInt
+			for _, tile := range gameState.Tiles.SearchableTiles {
+				// Only consider search tiles on our current layer
+				if tile.Layer == h.GetLayer() {
+					dist := g2a.distance(currentPos, tile.Pos)
+					if dist < minDist {
+						minDist = dist
+						nearestSearchTile = tile
+					}
+				}
+			}
+
+			if nearestSearchTile != nil {
+				currentDistToSearch := g2a.distance(currentPos, nearestSearchTile.Pos)
+				newDistToSearch := g2a.distance(newPos, nearestSearchTile.Pos)
+
+				// Only prioritize if we have PLENTY of energy to explore and return
+				if nearestExit != nil {
+					currentDistToExit := g2a.distance(currentPos, nearestExit.Pos)
+					energyMargin := float64(currentEnergy) - float64(currentDistToExit)*2
+
+					// Require more energy margin for selfish exploration (increased from 20 to 35)
+					if energyMargin > 35.0 { // Very safe to explore
+						// Moving towards SearchTile = more loot opportunities for ME
+						if newDistToSearch < currentDistToSearch {
+							utility += 18.0 // Medium-high priority (slightly lower than social for balance)
+						} else if currentDistToSearch <= 3 {
+							// Very close to SearchTile - don't walk past it!
+							utility -= 12.0
+						}
+					}
+				}
+			}
+		}
+
+		// Loot for personal gain
+		if g2a.LootRule == "evenly_split" {
+			utility += 8.0 // Still good to get loot but not as important
+		} else {
+			if len(gameState.Tiles.UnlootedShops) > 0 {
+				nearestShop := g2a.getNearestShop(currentPos)
+				if nearestShop != nil {
+					currentDistToShop := g2a.distance(currentPos, nearestShop.Pos)
+					newDistToShop := g2a.distance(newPos, nearestShop.Pos)
+
+					// Only go for loot if VERY safe - selfish agents want to survive above all
+					if nearestExit != nil {
+						distShopToExit := g2a.distance(nearestShop.Pos, nearestExit.Pos)
+						energyNeeded := currentDistToShop + distShopToExit
+
+						// Require much more energy buffer for selfish looting (increased from +12 to +30)
+						if float64(currentEnergy) > float64(energyNeeded)+30.0 {
+							if newDistToShop < currentDistToShop {
+								utility += 22.0
+							} else {
+								utility -= 9.0
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// PRIORITY 3: EXPLORATION - Find new resources for myself
+		// Strong penalty for revisiting to prevent back-and-forth movement
+		if g2a.IsUnexploredTile(newPos) {
+			utility += 8.0
+		} else {
+			visitCount := g2a.GetVisitCount(newPos)
+			utility -= float64(visitCount) * 20.0 // Very strong penalty for selfish agents
+		}
+
 	} else {
-		// For OTHER heroes: Evil agents want them to waste energy on visited tiles!
+		// For OTHER heroes: Evil agents want them to waste energy!
 		if g2a.IsUnexploredTile(newPos) {
 			// Other heroes exploring = they might find loot before me (bad for me)
-			utility += 3.0
+			utility += 2.0
 		} else {
 			// Other heroes revisiting = they waste energy while I get ahead (good for me!)
 			visitCount := g2a.GetVisitCount(newPos)
-			utility += float64(visitCount) * 2.0 // More visits = more wasted energy for them
-		}
-	}
-
-	// If energy is low, prioritize shops
-	if h.GetEnergy() < 30 {
-		if nearestShop := g2a.getNearestShop(currentPos); nearestShop != nil {
-			currentDist := g2a.distance(currentPos, nearestShop.Pos)
-			newDist := g2a.distance(newPos, nearestShop.Pos)
-
-			if newDist < currentDist {
-				utility += 15.0 // High personal value to reach shop when low energy
-			}
-		}
-	}
-
-	// Reward movement towards exit (personal survival)
-	if nearestExit := g2a.getNearestExit(currentPos, h.GetLayer()); nearestExit != nil {
-		currentDist := g2a.distance(currentPos, nearestExit.Pos)
-		newDist := g2a.distance(newPos, nearestExit.Pos)
-
-		if newDist < currentDist {
-			utility += 8.0
+			utility += 2 - float64(visitCount)*12
 		}
 	}
 
@@ -1610,23 +1927,6 @@ func (g2a *Group2Agent) EvaluateProposedAction(agentName string, action infra.Ac
 	g2a.updateSocialCredit(agentName, delta)
 }
 
-// RewardCooperation increases social credit when an agent cooperates
-// Call this when observing agents accepting winning actions, sharing resources, etc.
-func (g2a *Group2Agent) RewardCooperation(agentName string) {
-	// Good agents (high Beta) reward cooperation more heavily
-	rewardAmount := 5.0 * g2a.Beta
-	g2a.updateSocialCredit(agentName, rewardAmount)
-}
-
-// PunishDefection decreases social credit when an agent defects
-// Call this when observing agents rejecting actions, hoarding loot, etc.
-func (g2a *Group2Agent) PunishDefection(agentName string) {
-	// Evil agents (low Beta) punish less, as they're more tolerant of selfish behavior
-	// Lawful agents (high Kappa) punish more strictly
-	punishAmount := -5.0 * g2a.Kappa
-	g2a.updateSocialCredit(agentName, punishAmount)
-}
-
 // GetSocialCreditRanking returns agents sorted by social credit (highest to lowest)
 func (g2a *Group2Agent) GetSocialCreditRanking() []string {
 	if len(g2a.SocialCreditScores) == 0 {
@@ -1740,6 +2040,13 @@ func (g2a *Group2Agent) trackParticipation(participated bool, cost int) {
 	g2a.VotingParticipationHistory = append(g2a.VotingParticipationHistory, participated)
 	g2a.LastVotingCost = cost
 
+	// Track consecutive non-participations for deadlock prevention
+	if participated {
+		g2a.ConsecutiveNonParticipations = 0 // Reset counter when we participate
+	} else {
+		g2a.ConsecutiveNonParticipations++ // Increment when we don't participate
+	}
+
 	// Keep history limited to last 20 decisions to avoid unbounded growth
 	if len(g2a.VotingParticipationHistory) > 20 {
 		g2a.VotingParticipationHistory = g2a.VotingParticipationHistory[1:]
@@ -1782,6 +2089,28 @@ func (g2a *Group2Agent) GetTotalExploredTiles() int {
 		return 0
 	}
 	return len(g2a.AllVisitedTiles)
+}
+
+// trackEscalatorUsage tracks escalator usage and layer changes to prevent looping
+// Called at the start of each round to update anti-loop tracking
+func (g2a *Group2Agent) trackEscalatorUsage() {
+	h := g2a.GetAssignedHero()
+	if h == nil || h.HasExited() {
+		return
+	}
+
+	currentLayer := h.GetLayer()
+
+	// Check if we changed layers since last round
+	if g2a.LastLayer != currentLayer {
+		g2a.LayerChangeCount++
+		g2a.LastLayer = currentLayer
+	} else {
+		// Stayed on same layer - decay the layer change counter
+		if g2a.LayerChangeCount > 0 {
+			g2a.LayerChangeCount--
+		}
+	}
 }
 
 // UpdateVisitedTilesFromAllHeroes updates the memory by recording current positions of all heroes
