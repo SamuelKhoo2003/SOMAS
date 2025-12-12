@@ -36,6 +36,7 @@ type Group3Agent struct {
 
 	// Track our tiles
 	VisitedTiles []*infra.Tile
+	LastTile     *infra.Tile
 }
 
 // ============================================================
@@ -228,11 +229,53 @@ func (g3a *Group3Agent) EndOfRound() {
 	// Store in our memory the heroes this turn (for pos and loot comparison)
 	// We may need deep copy if we find this references the current hero stats
 	g3a.SyncPrevHeroes() // Restes store of previous hero states
+
+	g3a.UpdateVisitedTiles()
 }
 
 // ==========================
 // ===== Strategy Calls =====
 // ==========================
+
+//ignore usedup spaces
+
+// -----------------------
+// Helper: avoid looted/used tiles
+// -----------------------
+func (g3a *Group3Agent) IsTileAvoidable(tile *infra.Tile) bool {
+	if tile == nil {
+		return false
+	}
+
+	env := g3a.GetGameState().Environment
+
+	// 1. Check if shop is looted
+	_, lootedShops := env.UnlockedShopTiles()
+	for _, t := range lootedShops {
+		if t == tile {
+			return true
+		}
+	}
+
+	// 2. Check if time tile is used
+	_, usedTimeTiles := env.UnlockedTimeTiles()
+	for _, t := range usedTimeTiles {
+		if t == tile {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (g3a *Group3Agent) UpdateVisitedTiles() {
+	currTile := g3a.GetAssignedHero().GetTile()
+	if currTile != g3a.LastTile {
+		g3a.VisitedTiles = append(g3a.VisitedTiles, currTile)
+	}
+
+	g3a.LastTile = currTile
+}
 
 func (g3a *Group3Agent) BuildProposalsFor() []agents.RoundAction {
 	gameState := g3a.GetGameState()
@@ -293,6 +336,9 @@ func (g3a *Group3Agent) BuildProposalsFor() []agents.RoundAction {
 					}
 				}
 				if visited {
+					continue
+				}
+				if g3a.IsTileAvoidable(nextTile) {
 					continue
 				}
 			}
