@@ -4,8 +4,8 @@ import (
 	"flag"
 	"fmt"
 
-	"github.com/jfgavin/SOMAS-CW-2025/infra"
-	gameServer "github.com/jfgavin/SOMAS-CW-2025/server"
+	"github.com/SamuelKhoo2003/SOMAS/infra"
+	gameServer "github.com/SamuelKhoo2003/SOMAS/server"
 )
 
 // "go run ."

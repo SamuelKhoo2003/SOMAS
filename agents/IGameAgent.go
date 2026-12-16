@@ -3,8 +3,8 @@ package agents
 import (
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/agent"
 	"github.com/google/uuid"
-	"github.com/jfgavin/SOMAS-CW-2025/hero"
-	"github.com/jfgavin/SOMAS-CW-2025/infra"
+	"github.com/SamuelKhoo2003/SOMAS/hero"
+	"github.com/SamuelKhoo2003/SOMAS/infra"
 )
 
 type IGameAgent interface {

@@ -1,7 +1,7 @@
 package hero
 
 import (
-	"github.com/jfgavin/SOMAS-CW-2025/infra"
+	"github.com/SamuelKhoo2003/SOMAS/infra"
 )
 
 type BaseHero struct {

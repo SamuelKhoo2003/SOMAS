@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 
-	"github.com/jfgavin/SOMAS-CW-2025/agents"
+	"github.com/SamuelKhoo2003/SOMAS/agents"
 )
 
 var VOTING_RULES = [][]int{

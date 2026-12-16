@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	heroPkg "github.com/jfgavin/SOMAS-CW-2025/hero"
-	"github.com/jfgavin/SOMAS-CW-2025/infra"
+	heroPkg "github.com/SamuelKhoo2003/SOMAS/hero"
+	"github.com/SamuelKhoo2003/SOMAS/infra"
 )
 
 // JSONTile represents a single tile for output

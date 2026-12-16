@@ -1,6 +1,6 @@
 package hero
 
-import "github.com/jfgavin/SOMAS-CW-2025/infra"
+import "github.com/SamuelKhoo2003/SOMAS/infra"
 
 type HeroType int
 

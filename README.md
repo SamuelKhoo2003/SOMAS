@@ -98,8 +98,8 @@ This is the GUI for viewing the game. Setup is minimal:
 4. Install deps: `pip install pygame` 
 
 #### Load the game
-1. Compile the game binary: `go build .`
-2. Run the game: `python game.py`
+1. Compile the game binary from the repository root with `go build -o SOMAS-CW-2025 .`.
+2. Run the viewer with `python game.py`.
 
 Running `game.py` will "play" the GoLang binary, allowing you to scroll iterations and get hero stats.
 

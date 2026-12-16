@@ -2,7 +2,7 @@ package group2
 
 import (
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/agent"
-	"github.com/jfgavin/SOMAS-CW-2025/agents"
+	"github.com/SamuelKhoo2003/SOMAS/agents"
 )
 
 // Define all the agents in group 2

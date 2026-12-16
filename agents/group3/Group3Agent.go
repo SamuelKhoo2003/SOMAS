@@ -5,9 +5,9 @@ import (
 	"math"
 	"sort"
 
-	"github.com/jfgavin/SOMAS-CW-2025/agents"
-	"github.com/jfgavin/SOMAS-CW-2025/hero"
-	"github.com/jfgavin/SOMAS-CW-2025/infra"
+	"github.com/SamuelKhoo2003/SOMAS/agents"
+	"github.com/SamuelKhoo2003/SOMAS/hero"
+	"github.com/SamuelKhoo2003/SOMAS/infra"
 )
 
 // third tier of composition - embed BaseGameAgent...

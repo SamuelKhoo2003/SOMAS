@@ -6,10 +6,10 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/jfgavin/SOMAS-CW-2025/agents"
-	"github.com/jfgavin/SOMAS-CW-2025/agents/group1"
-	"github.com/jfgavin/SOMAS-CW-2025/hero"
-	gameServer "github.com/jfgavin/SOMAS-CW-2025/server"
+	"github.com/SamuelKhoo2003/SOMAS/agents"
+	"github.com/SamuelKhoo2003/SOMAS/agents/group1"
+	"github.com/SamuelKhoo2003/SOMAS/hero"
+	gameServer "github.com/SamuelKhoo2003/SOMAS/server"
 )
 
 func main() {

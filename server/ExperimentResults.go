@@ -1,7 +1,7 @@
 package gameServer
 
 import (
-	"github.com/jfgavin/SOMAS-CW-2025/hero"
+	"github.com/SamuelKhoo2003/SOMAS/hero"
 )
 
 // GameResult captures per-game metrics for experiment sweeps.

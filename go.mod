@@ -1,4 +1,4 @@
-module github.com/jfgavin/SOMAS-CW-2025
+module github.com/SamuelKhoo2003/SOMAS
 
 go 1.25.3
 

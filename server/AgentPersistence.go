@@ -7,7 +7,7 @@ import (
 	"os"
 
 	"github.com/google/uuid"
-	"github.com/jfgavin/SOMAS-CW-2025/agents"
+	"github.com/SamuelKhoo2003/SOMAS/agents"
 )
 
 const agentStorageFilePath = "AgentStorage.json"

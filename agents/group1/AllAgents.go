@@ -2,8 +2,8 @@ package group1
 
 import (
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/agent"
-	"github.com/jfgavin/SOMAS-CW-2025/agents"
-	"github.com/jfgavin/SOMAS-CW-2025/hero"
+	"github.com/SamuelKhoo2003/SOMAS/agents"
+	"github.com/SamuelKhoo2003/SOMAS/hero"
 )
 
 var groupSelfishness = 0.4

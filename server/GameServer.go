@@ -10,12 +10,12 @@ import (
 
 	"github.com/MattSScott/basePlatformSOMAS/v2/pkg/server"
 	"github.com/google/uuid"
-	"github.com/jfgavin/SOMAS-CW-2025/agents"
-	"github.com/jfgavin/SOMAS-CW-2025/agents/group1"
-	"github.com/jfgavin/SOMAS-CW-2025/agents/group2"
-	"github.com/jfgavin/SOMAS-CW-2025/agents/group3"
-	"github.com/jfgavin/SOMAS-CW-2025/hero"
-	"github.com/jfgavin/SOMAS-CW-2025/infra"
+	"github.com/SamuelKhoo2003/SOMAS/agents"
+	"github.com/SamuelKhoo2003/SOMAS/agents/group1"
+	"github.com/SamuelKhoo2003/SOMAS/agents/group2"
+	"github.com/SamuelKhoo2003/SOMAS/agents/group3"
+	"github.com/SamuelKhoo2003/SOMAS/hero"
+	"github.com/SamuelKhoo2003/SOMAS/infra"
 )
 
 type GameServer struct {
