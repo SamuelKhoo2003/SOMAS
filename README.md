@@ -1,5 +1,21 @@
 # SOMAS-CW-2025
 
+A multi-agent simulation built as group coursework. Four heroes navigate a multi-level shopping mall, coordinate their actions through votes, and try to collect loot and escape. The simulation runs in Go, with a Pygame viewer for replaying the game.
+
+## Contributions
+
+I’m Samuel Khoo, a member of Group 2. This copy preserves the commit history of the [original coursework repository](https://github.com/jfgavin/SOMAS-CW-2025), where the class built the simulation and the groups developed their own agent strategies.
+
+### My contributions
+
+- **Multi-floor viewer.** I added floor switching to the Pygame viewer and extended the Go API to provide floor-specific map and hero state. I also fixed a bug where the replay arrows required a second click. [Floor navigation](https://github.com/jfgavin/SOMAS-CW-2025/pull/28) · [Replay controls](https://github.com/jfgavin/SOMAS-CW-2025/pull/32)
+- **Escalator mechanics.** I implemented escalator generation, server-side movement between floors, and the viewer changes to display escalators and hero floor information. Josh Gavin co-authored the change and helped make escalator placement consistent across floors. [Escalator implementation](https://github.com/jfgavin/SOMAS-CW-2025/pull/33)
+- **Group 2 voting.** I added proposal limits for ranked-choice and single-action voting rules and implemented an initial approach that selected actions from the ranked list using the agent’s alignment. Group 2 later revised the utility model and switched selection to the highest-utility actions. [My voting change](https://github.com/jfgavin/SOMAS-CW-2025/pull/98) · [Group 2’s final revision](https://github.com/jfgavin/SOMAS-CW-2025/pull/105)
+
+### Group 2 contributions
+
+Our team developed the [Group 2 agent](agents/group2/Group2Agent.go), including action scoring that balances individual and team outcomes, voting decisions that account for energy costs, and a social credit system for nominations. [Group 2 integration](https://github.com/jfgavin/SOMAS-CW-2025/pull/94) · [Final strategy changes](https://github.com/jfgavin/SOMAS-CW-2025/pull/105)
+
 ## Game Rules
 Four heroes,a Dwarf, an Elf, a Troll, and an Orc, are inside a multi-level shopping mall, attempting to carry out a co-ordinated heist.
 Each hero wants to loot as many shops as possible and then escape the maze before **time** or **energy** runs out.
